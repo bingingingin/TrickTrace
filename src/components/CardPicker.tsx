@@ -1,5 +1,5 @@
 import { translate } from "../i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   SEATS,
   SUITS,
@@ -11,13 +11,16 @@ import {
 import { parseHand, handText, sortCards } from "../core/cards";
 export default function CardPicker({
   hands,
+  focus,
   onChange,
 }: {
   hands: string[];
+  focus?: {seat: Seat; card: Card} | null;
   onChange: (hands: string[]) => void;
 }) {
   const [active, setActive] = useState<Seat>("N"),
     [error, setError] = useState("");
+  useEffect(() => { if (focus) { setActive(focus.seat); setError(""); } }, [focus]);
   const parsed = hands.map((h) => {
     try {
       return parseHand(h);
@@ -81,6 +84,7 @@ export default function CardPicker({
                   type="button"
                   key={r}
                   aria-label={translate(`分配 ${s}${r} 给 ${active}`)}
+                  data-review={focus?.seat === active && focus.card === card || undefined}
                   aria-pressed={selected}
                   disabled={elsewhere}
                   className={`${selected ? "assigned" : elsewhere ? "unavailable" : ""} ${owners.length > 1 ? "duplicate" : ""}`}

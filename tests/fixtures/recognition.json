@@ -6,7 +6,9 @@
       "J.JT8.JT543.QT97",
       "Q86.AK52.A72.J85",
       "T9542.763.6.K642"
-    ]
+    ],
+    "dealer": "W",
+    "vulnerability": "None"
   },
   {
     "file": "双明手2.jpg",
@@ -15,6 +17,20 @@
       "T72.J94.AT.QT876",
       "A86.QT8765.876.3",
       "KJ94.AK32.J42.AJ"
+    ],
+    "dealer": "S",
+    "vulnerability": "EW",
+    "contract": "3NTW",
+    "leader": "N",
+    "current": [],
+    "auction": [
+      "2H",
+      "2NT",
+      "Pass",
+      "3NT",
+      "Pass",
+      "Pass",
+      "Pass"
     ]
   },
   {
@@ -24,6 +40,24 @@
       "J.JT8.JT543.QT97",
       "Q86.AK52.A72.J85",
       "T9542.763.6.K642"
+    ],
+    "dealer": "W",
+    "vulnerability": "None",
+    "contract": "4NTN",
+    "leader": "E",
+    "current": [],
+    "auction": [
+      "Pass",
+      "1D",
+      "Pass",
+      "1H",
+      "Pass",
+      "2NT",
+      "Pass",
+      "4NT",
+      "Pass",
+      "Pass",
+      "Pass"
     ]
   },
   {
@@ -33,7 +67,9 @@
       "KT52.9.QJ865.T32",
       "8743.AQ5.AK.AQ76",
       "J96.T8743.94.J98"
-    ]
+    ],
+    "dealer": "N",
+    "vulnerability": "NS"
   },
   {
     "file": "双明手5.jpg",
@@ -42,6 +78,24 @@
       "T9743.95.Q6.K943",
       "A5.AJ84.T9852.A8",
       "K86.K7.A43.QJT62"
+    ],
+    "dealer": "W",
+    "vulnerability": "None",
+    "contract": "5HN",
+    "leader": "E",
+    "current": [],
+    "auction": [
+      "1C",
+      "1H",
+      "1S",
+      "4H",
+      "4S",
+      "Pass",
+      "Pass",
+      "5H",
+      "Pass",
+      "Pass",
+      "Pass"
     ]
   },
   {
@@ -56,7 +110,9 @@
     "dealer": "W",
     "vulnerability": "None",
     "leader": "E",
-    "current": ["ESJ"]
+    "current": [
+      "ESJ"
+    ]
   },
   {
     "file": "防守分析1.jpg",
@@ -70,6 +126,9 @@
     "dealer": "S",
     "vulnerability": "EW",
     "leader": "N",
-    "current": ["ND5", "EDT"]
+    "current": [
+      "ND5",
+      "EDT"
+    ]
   }
 ]

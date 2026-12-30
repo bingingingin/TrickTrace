@@ -1,11 +1,11 @@
 /* Shared surfaces keep the workbench, editors and analysis in one theme. */
 :root {
   color-scheme: light;
-  --page: #f4f5f1;
-  --surface: #fcfdf8;
-  --field: #fffef9;
-  --soft: #e7eddf;
-  --selected: #dfeacb;
+  --page: #f2f6f7;
+  --surface: #ffffff;
+  --field: #ffffff;
+  --soft: #edf5f3;
+  --selected: #c6eee3;
   --on-primary: #fff;
 }
 :root[data-theme="dark"] {
@@ -17,7 +17,7 @@
   --field: #1b2e28;
   --soft: #253b30;
   --selected: #35523b;
-  --green: #bed995;
+  --green: #85e0c7;
   --deep: #102c25;
   --ink: #e1eadf;
   --muted: #a3b3a7;
@@ -45,13 +45,13 @@ option { background: var(--field); color: var(--ink); }
 .theme-toggle[aria-checked=true] .theme-toggle-thumb { transform: translateX(17px); background: var(--green); color: var(--on-primary); }
 .theme-toggle-label { width: 40px; text-align: left; font-size: 12px; }
 [data-theme=dark] .brand-mark, [data-theme=dark] .footer-brand img { background: #000; }
-[data-theme=dark] :is(.upload-zone,.board-item.selected,.contract-chip,.playback .play-button,.line-button,.line-icon,.computing,.move-list button.optimal,.observed button,.tactics article,.record-list>span,.close,.editor-number,.image-review,.ocr-selection,.hand-heading em) { background: var(--soft); border-color: var(--line); color: var(--ink); }
-[data-theme=dark] :is(.card-rank.best,.card-rank i,.picker-grid button.assigned) { background: var(--selected); color: inherit; }
-[data-theme=dark] .card-rank:not(:disabled):hover { background: #456443; }
+[data-theme=dark] :is(.upload-zone,.board-item.selected,.contract-chip,.line-button,.line-icon,.computing,.move-list button.optimal,.observed button,.tactics article,.record-list>span,.close,.editor-number,.image-review,.ocr-selection,.hand-heading em) { background: var(--soft); border-color: var(--line); color: var(--ink); }
+[data-theme=dark] :is(.picker-grid button.assigned) { background: var(--selected); color: inherit; }
+[data-theme=dark] .card-rank:not(:disabled):hover { background: #456443; color: inherit; }
 [data-theme=dark] .picker-grid button { background: var(--field); border-color: var(--line); }
 [data-theme=dark] .picker-grid button.assigned { background: var(--selected); border-color: #91b176; }
 [data-theme=dark] .unknown-hand { background: repeating-linear-gradient(45deg,#253b30,#253b30 2px,#20352c 2px,#20352c 8px); }
-[data-theme=dark] :is(.local-badge,.board-number,.sidebar-bottom>button,.footnote,.contract-bar,.playback button,.playback>span,.branch-row,.line-button small,.line-button>svg,.result-hero>small,.moves-heading span,.move-list button>small,.move-list button.optimal small,.move-list button.optimal>svg,.result-note,.table-results th,.par>small,.par strong span,.line-panel>p,.trick-no,.line-cards small,.winner,.tactics>p,.tactic-index,.tactics details,footer,footer>span:first-child,.modal.compact p,.modal.compact li,.editor-content>p,.hand-inputs span,.hand-inputs small,.editor details,.editor-number span,.picker-hint,.hand-heading,.hand-heading small,.unknown-hand span,.played-card small,.trick-total span) { color: var(--muted); }
+[data-theme=dark] :is(.local-badge,.board-number,.sidebar-bottom>button,.footnote,.contract-bar,.playback button,.playback>span,.branch-row,.line-button small,.line-button>svg,.result-hero>small,.moves-heading span,.move-list button>small,.move-list button.optimal small,.move-list button.optimal>svg,.result-note,.table-results th,.par>small,.par strong span,.line-panel>p,.trick-no,.line-cards small,.winner,.tactics>p,.tactic-index,.tactics details,footer,footer>span:first-child,.modal.compact p,.modal.compact li,.editor-content>p,.hand-inputs span,.hand-inputs small,.editor details,.editor-number span,.picker-hint,.hand-heading,.hand-heading small,.unknown-hand span,.trick-total span) { color: var(--muted); }
 [data-theme=dark] :is(.contract-bar b,.hand-heading b) { color: var(--ink); }
 [data-theme=dark] .line-trick { border-color: var(--line); }
 [data-theme=dark] .notice { background: #373821; color: #e2d79b; border-color: #62613a; }

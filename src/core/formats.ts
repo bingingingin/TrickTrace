@@ -1,14 +1,9 @@
+import {deriveContract} from "./auction";
 import {SEATS,SUITS,STRAINS,type Board,type Card,type Seat,type Strain,type Position} from './types';
-import {boardFromHands,parseHand,handText,next,deck,validate,side,play,winner} from './cards';
+import {boardFromHands,parseHand,handText,next,deck,validate,play,winner} from './cards';
+import {readProject} from './project';
 const vulCycle:Board['vulnerability'][]=['None','NS','EW','All','NS','EW','All','None','EW','All','None','NS','All','None','NS','EW'];
 function defaults(b:Board,num:number){if(num>0){b.number=num;b.dealer=SEATS[(num-1)%4];b.vulnerability=vulCycle[(num-1)%16];}return b;}
-function deriveContract(b:Board){
- let last=-1;for(let i=0;i<b.auction.length;i++)if(/^[1-7](?:[SHDC]|NT?)$/.test(b.auction[i]))last=i;
- if(last<0){b.warnings.push('未提供有效定约，请选择定约和庄家后分析');return;}
- const bid=b.auction[last],strain=bid.slice(1).replace(/^N$/,'NT') as Strain;const bidder=next(b.dealer,last);
- const first=b.auction.findIndex((x,i)=>x.slice(1).replace(/^N$/,'NT')===strain&&side(next(b.dealer,i))===side(bidder));
- const suffix=b.auction.slice(last+1);b.position.contract={level:Number(bid[0]),strain,declarer:next(b.dealer,first),doubled:suffix.includes('XX')?2:suffix.includes('X')?1:0};b.position.leader=next(b.position.contract.declarer);
-}
 const cleanCall=(s:string)=>s.toUpperCase().replace(/!|\?+/g,'').replace(/^P(?:ASS)?$/,'Pass').replace(/^D$/,'X').replace(/^R$/,'XX');
 export function parseLin(text:string):Board[]{
  const tokens=[...text.matchAll(/([a-z]{2})\|([^|]*)\|/gi)];const boards:Board[]=[];let b:Board|undefined;
@@ -44,7 +39,20 @@ export function parsePbn(text:string):Board[]{
    // PBN Play columns stay in the order given by the Play tag, not each trick's winner.
    let q=structuredClone(b.position);q.leader=t.Play as Seat;b.position.leader=q.leader;
    const tokens=sections.Play.replace(/=\d+=|\$\d+/g,'').split(/\s+/).filter(x=>/^(?:[SHDC](?:10|[2-9TJQKA])|-|\*)$/i.test(x));
-   for(let i=0;i<tokens.length;i+=4){const row=tokens.slice(i,i+4);if(row.includes('*'))break;const seatCards=new Map(row.map((c,j)=>[next(t.Play as Seat,j),c.toUpperCase().replace('10','T')]));const leader=q.leader;for(let j=0;j<4;j++){const c=seatCards.get(next(leader,j));if(!c||c==='-')break;b.record.push(c as Card);q=play(q,c as Card);}}
+   for (let i = 0; i < tokens.length; i += 4) {
+    const row = tokens.slice(i, i + 4);
+    const seatCards = new Map(row.map((c, j) => [next(t.Play as Seat, j), c.toUpperCase().replace('10', 'T')]));
+    const leader = q.leader;
+    for (let j = 0; j < 4; j++) {
+     const c = seatCards.get(next(leader, j));
+     if (!c || c === '-' || c === '*') break;
+     // PBN provides observed plays, even for seats whose full hand is unknown.
+     q = play(q, c as Card, true);
+     b.record.push(c as Card);
+    }
+    // A gap leaves the next leader unknown. Keep only the contiguous record.
+    if (row.length < 4 || row.includes('-') || row.includes('*')) break;
+   }
   }
   const errors=validate(b.position,false);if(errors.length)throw Error(b.name+'：'+errors.join('；'));return b;
  });
@@ -54,5 +62,12 @@ export function parseDlm(text:string):Board[]{
  for(const m of text.matchAll(/^Board\s+(\d+)\s*=\s*([a-p]{26})(\d{3})\s*$/gmi)){const n=Number(m[1]);if(n<from||n>to)continue;const b=defaults(boardFromHands(['-.-.-.-','-.-.-.-','-.-.-.-','-.-.-.-'],`牌局 ${n}`),n);const dup=Number(text.match(new RegExp('^Duplicates\\s+0*'+n+'\\s*=\\s*(\\d+)','mi'))?.[1]??0);let checksum=n^dup;[...m[2]].forEach((c,i)=>{const v=c.toLowerCase().charCodeAt(0)-97;checksum^=v+1;b.position.hands[SEATS[v>>2]]!.push(all[i*2]);b.position.hands[SEATS[v&3]]!.push(all[i*2+1]);});if(checksum!==Number(m[3]))throw Error(`DLM 第 ${n} 副校验和不匹配`);const errors=validate(b.position);if(errors.length)throw Error(errors.join('；'));b.warnings.push('DLM 不包含定约，请选择定约和庄家');boards.push(b);}
  if(!boards.length)throw Error('没有找到有效 DLM Board 编码（26 个 a–p 字符和 3 位校验和）');return boards;
 }
-export function importBoards(text:string,filename=''):Board[]{const s=text.trim();if(filename.endsWith('.json')||s.startsWith('{')){const x=JSON.parse(s);if(x.version!==1||!Array.isArray(x.boards))throw Error('不支持的项目文件');for(const b of x.boards){const e=validate(b.position,false);if(e.length)throw Error(e.join('；'));}return x.boards;}if(/md\|/i.test(s))return parseLin(s);if(/\[Deal\s/i.test(s))return parsePbn(s);if(/Board\s+\d+\s*=/i.test(s))return parseDlm(s);throw Error('无法识别文件，请使用 PBN、DLM、LIN 或墩迹 JSON');}
+export function importBoards(text: string, filename = ''): Board[] {
+ const s = text.trim();
+ if (/\.json$/i.test(filename) || s.startsWith('{')) return readProject(JSON.parse(s)).boards;
+ if (/md\|/i.test(s)) return parseLin(s);
+ if (/\[Deal\s/i.test(s)) return parsePbn(s);
+ if (/Board\s+\d+\s*=/i.test(s)) return parseDlm(s);
+ throw Error('无法识别文件，请使用 PBN、DLM、LIN 或墩迹 JSON');
+}
 export function exportPbn(boards:Board[]):string{return '% PBN 2.1\n'+boards.map(b=>{const p=b.position;if(SEATS.some(s=>p.hands[s]===null)||p.current.length||p.history.length)throw Error('残局与未知手牌请导出项目 JSON；PBN 导出使用完整初始牌局');return `[Event "TrickTrace"]\n[Board "${b.number??1}"]\n[Dealer "${b.dealer}"]\n[Vulnerable "${b.vulnerability}"]\n[Deal "N:${SEATS.map(s=>handText(p.hands[s]).replace(/-/g,'')).join(' ')}"]\n[Declarer "${p.contract.declarer}"]\n[Contract "${p.contract.level}${p.contract.strain}${'X'.repeat(p.contract.doubled)}"]\n[Result "?"]\n${b.auction.length?`[Auction "${b.dealer}"]\n${b.auction.join(' ')}\n`:''}`;}).join('\n');}

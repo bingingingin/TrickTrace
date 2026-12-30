@@ -1,0 +1,179 @@
+/* The table responds to the space left by the library and inspector. */
+.table-section { container: board / inline-size; }
+.bridge-table {
+  --glass: #e1f2ec;
+  --gap: clamp(10px, 2.2cqw, 24px);
+  --card-w: 37px;
+  --card-h: 45px;
+  --side: min(31cqw, 235px);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px minmax(0, 1fr);
+  grid-template-rows: auto minmax(192px, auto) auto;
+  grid-template-areas: "n n n" "w trick e" "s s s";
+  place-items: center;
+  padding: 20px var(--gap);
+  gap: 6px var(--gap);
+  background:
+    radial-gradient(ellipse at 46% 40%, #18816b, transparent 74%),
+    linear-gradient(135deg,#0a574e,#083f3d);
+  border-radius: 18px;
+  box-shadow: inset 0 2px 12px #001c2433, 0 5px 12px #0a453415;
+}
+[data-theme=dark] .bridge-table {
+  background: radial-gradient(ellipse at 45% 42%, #165f54, transparent 76%), #073b36;
+}
+.bridge-table::before, .bridge-table::after {
+  content: "";
+  position: absolute;
+  border: 1px solid #c5e7ce33;
+  pointer-events: none;
+  z-index: -1;
+}
+.bridge-table::before { inset: 8px; border-radius: 12px; }
+.bridge-table::after {
+  width: 79%; height: 69%;
+  border-radius: 50%;
+  border-color: #c6ffde22;
+  box-shadow: 0 0 0 5px #defee40a;
+}
+.felt-label {
+  position: absolute;
+  left: 24px; top: 18px;
+  display: flex; align-items: center; gap: 6px;
+  color: #c2efe5b0;
+  font: 18px Georgia, serif;
+}
+.felt-label span { font: 600 10px "Segoe UI", sans-serif; letter-spacing: .17em; }
+.north, .south { width: min(250px, 70cqw); }
+.north { grid-area: n; }
+.south { grid-area: s; }
+.west, .east { width: min(100%, var(--side)); }
+.west { grid-area: w; }
+.east { grid-area: e; }
+.hand {
+  position: relative;
+  background: var(--field);
+  color: var(--ink);
+  border-radius: 11px;
+  box-shadow: 0 5px 14px #062a2736;
+  padding: 10px 14px 11px;
+  border: 1px solid #ffffff22;
+}
+.hand.active { box-shadow: 0 0 0 3px #f3cc75,0 6px 18px #032c2755; }
+.hand-heading, .hand-heading > span {
+  display: flex; align-items: center; gap: 6px;
+}
+.hand-heading { justify-content: space-between; color: var(--muted); font-size: 12px; margin-bottom: 5px; }
+.hand-heading b {
+  display: inline-grid; place-items: center;
+  font: 700 12px "Segoe UI", sans-serif;
+  color: var(--green); background: var(--soft);
+  width: 21px; height: 21px; border-radius: 6px;
+}
+.hand.active .hand-heading b { background: #f9da90; color: #533a10; }
+.hand-heading small { font-size: 11px; white-space: nowrap; }
+.hand-heading em {
+  font-style: normal; font-size: 11px;
+  background: var(--soft); color: var(--green);
+  padding: 1px 6px; border-radius: 4px;
+}
+.suit-row { display: flex; align-items: center; min-height: 25px; gap: 9px; }
+.suit-row > div { display: flex; gap: 2px; flex-wrap: wrap; min-width: 0; }
+.suit-symbol { flex: 0 0 16px; text-align: center; font: 21px/1 Georgia,serif; }
+.card-rank {
+  position: relative; font: 600 19px/1 Georgia,serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  padding: 0 3px; min-width: 19px; min-height: 24px; border-radius: 5px;
+}
+.card-rank:disabled { opacity: 1; }
+.card-rank.best { background: var(--selected); }
+.card-rank:not(:disabled):hover { background: #ffe8a9; color: #24291f; transform: translateY(-2px); }
+.card-rank i {
+  position: absolute; font: 600 9px/1 "Segoe UI", sans-serif;
+  bottom: 1px; color: var(--green);
+}
+.card-rank:has(i) { padding-bottom: 10px; min-height: 31px; }
+.void { color: var(--muted); font-size: 14px; }
+.unknown-hand {
+  min-height: 100px; display: grid; align-content: center; text-align: center; gap: 7px;
+  font-size: 14px; border-radius: 6px; background: var(--soft);
+}
+.unknown-hand span { font-size: 11px; color: var(--muted); }
+.trick-center {
+  grid-area: trick; display: grid; justify-items: center; align-content: center;
+  color: var(--glass); gap: 5px;
+}
+.trick-caption, .trick-winner, .lead-placeholder {
+  color: var(--glass); font-size: 12px; font-weight: 500;
+}
+.trick-winner { color: #ffdf98; }
+.trick-winner:empty { display: none; }
+.played-cards {
+  display: grid; grid-template-columns: repeat(3, var(--card-w));
+  grid-template-rows: repeat(3, var(--card-h)); gap: 3px;
+}
+.played-card {
+  display: grid; justify-items: center; align-content: center;
+  border-radius: 5px; background: #fff; color: #1a303d;
+  font: 600 17px Georgia,serif; box-shadow: 0 2px 5px #0029204d;
+}
+.played-card.red { color: #bc2542; }
+.played-card small { font: 10px "Segoe UI", sans-serif; color: #506776; }
+.played-position-0 { grid-area: 1 / 2; }
+.played-position-1 { grid-area: 2 / 3; }
+.played-position-2 { grid-area: 3 / 2; }
+.played-position-3 { grid-area: 2 / 1; }
+.lead-placeholder { grid-area: 1 / 1 / 4 / 4; display: grid; place-content: center; justify-items: center; gap: 12px; }
+.compass {
+  display: grid; place-items: center; position: relative;
+  width: 78px; height: 78px; border-radius: 50%;
+  font: 30px Georgia,serif; color: #ffdf98;
+  background: #02343147;
+  border: 1px solid #f6d494aa; box-shadow: 0 0 0 5px #c1f6db14;
+}
+.compass::before {
+  content: ""; position: absolute; inset: -6px;
+  background: #ffdf98; transform: rotate(var(--direction));
+  clip-path: polygon(50% 0,58% 14%,50% 11%,42% 14%);
+}
+.trick-score { display: flex; align-items: center; gap: 9px; font: 12px "Segoe UI",sans-serif; }
+.trick-score b { font-size: 17px; color: white; margin-left: 4px; }
+.trick-score i { font-style: normal; opacity: .65; }
+@container board (max-width: 620px) {
+  .bridge-table { --gap: 12px; --card-w: 31px; --card-h: 41px; --side: 100%; grid-template-columns: minmax(0,1fr) 104px minmax(0,1fr); }
+  .hand { padding: 8px; }
+  .hand-heading em { font-size: 10px; padding: 1px 3px; }
+  .suit-row { gap: 4px; }
+  .suit-row > div { gap: 1px; }
+  .card-rank { font-size: 17px; min-width: 16px; padding-inline: 2px; }
+  .felt-label span { display: none; }
+}
+@container board (max-width: 485px) {
+  .bridge-table {
+    --gap: 6px; --card-w: 24px; --card-h: 33px;
+    grid-template-columns: minmax(0,1fr) 80px minmax(0,1fr);
+    grid-template-rows: auto minmax(167px, auto) auto;
+    padding: 15px 10px; gap: 12px 6px; border-radius: 13px;
+  }
+  .bridge-table::before { inset: 5px; }
+  .felt-label { top: 12px; left: 14px; }
+  .north, .south { width: min(68cqw, 216px); }
+  .hand { padding: 6px 5px; border-radius: 8px; }
+  .hand-heading, .hand-heading > span { gap: 3px; font-size: 10px; }
+  .hand-heading { flex-wrap: wrap; }
+  .hand-heading small, .hand-heading em { font-size: 9px; }
+  .hand-heading b { width: 18px; height: 18px; font-size: 11px; }
+  :is(.east,.west) .hand-heading em { display: none; }
+  .suit-row { gap: 3px; min-height: 22px; }
+  .suit-symbol { flex-basis: 12px; font-size: 16px; }
+  .card-rank { font-size: 16px; min-height: 21px; min-width: 15px; padding: 0 1px; }
+  .card-rank:has(i) { min-height: 29px; }
+  .played-card { font-size: 12px; }
+  .played-card small { font-size: 8px; }
+  .compass { width: 48px; height: 48px; font-size: 23px; }
+  .lead-placeholder, .trick-caption, .trick-winner { font-size: 10px; text-align: center; }
+  .trick-score { font-size: 9px; gap: 3px; }
+  .trick-score b { font-size: 13px; margin-left: 1px; }
+}

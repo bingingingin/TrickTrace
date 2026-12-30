@@ -8,7 +8,6 @@ import {
   type Evaluation,
   type Line,
   type Board,
-  type Played,
 } from "../core/types";
 import {
   validate,
@@ -36,6 +35,15 @@ export interface DDSModule {
     values: string[],
   ) => string;
 }
+// DDS stores rank bits 2..14 in suit order S/H/D/C for each hand N/E/S/W.
+const encodeHands = (p: Position) =>
+  SEATS.flatMap((seat) => {
+    const masks = SUITS.map(() => 0);
+    for (const card of p.hands[seat] ?? [])
+      masks[SUITS.indexOf(suit(card))] |= 1 << rank(card);
+    return masks;
+  });
+
 export const encode = (p: Position) =>
   [
     STRAINS.indexOf(p.contract.strain),
@@ -45,16 +53,12 @@ export const encode = (p: Position) =>
         ? [SUITS.indexOf(suit(p.current[i].card)), rank(p.current[i].card)]
         : [0, 0],
     ),
-    ...SEATS.flatMap((s) =>
-      SUITS.map((t) =>
-        (p.hands[s] ?? [])
-          .filter((c) => suit(c) === t)
-          .reduce((n, c) => n | (1 << rank(c)), 0),
-      ),
-    ),
+    ...encodeHands(p),
   ].join(" ");
 export function createSolver(module: DDSModule) {
   const cache = new Map<string, Evaluation>();
+  // A change in dealer or vulnerability only requires a fresh Par calculation.
+  let lastTable: { key: string; tricks: number[] } | undefined;
   function solveLeadBeat(p: Position): Card[] {
     const errors=validate(p);
     if(errors.length)throw Error(errors.join('；'));
@@ -75,11 +79,12 @@ export function createSolver(module: DDSModule) {
     const n = remainingTricks(p),
       dside = side(p.contract.declarer);
     if (!n) return { moves: [], tricks: p.won[dside], nodes: 0 };
-    const key = encode(p) + "/" + dside + "/" + p.won.join(",");
+    const input = encode(p);
+    const key = input + "/" + dside + "/" + p.won.join(",");
     const cached = cache.get(key);
     if (cached) return structuredClone(cached);
     const raw = JSON.parse(
-      module.ccall("tt_solve", "string", ["string"], [encode(p)]),
+      module.ccall("tt_solve", "string", ["string"], [input]),
     ) as NativeResult;
     if (raw.code !== 1)
       throw Error(`DDS 求解失败 (${raw.code})，请检查剩余手牌和当前墩`);
@@ -151,19 +156,28 @@ export function createSolver(module: DDSModule) {
       SEATS.some((s) => p.hands[s]?.length !== 13)
     )
       throw Error("20 格结果表需要完整初始 52 张牌");
-    const table: number[][] = [];
-    for (const strain of STRAINS) {
-      const row = [];
-      for (const declarer of SEATS) {
-        const q = structuredClone(p);
-        q.contract = { ...q.contract, strain, declarer };
-        q.leader = next(declarer);
-        row.push(solvePosition(q).tricks);
-        progress?.(table.length * 4 + row.length);
-      }
-      table.push(row);
+    const errors = validate(p);
+    if (errors.length) throw Error(errors.join("；"));
+    const key = encodeHands(p).join(" ");
+    if (lastTable?.key !== key) {
+      const raw = JSON.parse(
+        module.ccall("tt_table", "string", ["string"], [key]),
+      ) as { code: number; tricks: number[] };
+      if (raw.code !== 1) throw Error(`DDS 定约表计算失败 (${raw.code})`);
+      if (
+        !Array.isArray(raw.tricks) ||
+        raw.tricks.length !== STRAINS.length * SEATS.length ||
+        raw.tricks.some((v) => !Number.isInteger(v) || v < 0 || v > 13)
+      )
+        throw Error("DDS 返回的定约表无效");
+      lastTable = { key, tricks: raw.tricks };
     }
-    return table;
+    // DDS returns all 20 cells together. Report them in the original row order.
+    const { tricks } = lastTable;
+    if (progress) for (let i = 1; i <= tricks.length; i++) progress(i);
+    return STRAINS.map((_, i) =>
+      tricks.slice(i * SEATS.length, (i + 1) * SEATS.length),
+    );
   }
   function calculatePar(
     table: number[][],

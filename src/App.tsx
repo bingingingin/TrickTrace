@@ -1,7 +1,6 @@
 import { translate, useLocale } from "./i18n";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Upload,
   Plus,
   ChevronLeft,
   ChevronRight,
@@ -13,24 +12,22 @@ import {
   ArrowUpRight,
   Layers,
   ScanLine,
-  PanelLeftClose,
+  ListX,
   Settings2,
   X,
-  Check,
   LoaderCircle,
   GitBranch,
   Square,
-  BookOpen,
+  ShieldCheck,
+  CircleHelp,
   Focus,
   Copy,
-  ArrowRight,
   Moon,
   Sun,
   Trash2,
 } from "lucide-react";
 import {
   SEATS,
-  SUITS,
   STRAINS,
   SYMBOL,
   LABEL,
@@ -41,55 +38,38 @@ import {
   type Evaluation,
   type Line,
   type Tactic,
-  type SampleResult,
   type Constraint,
   type Move,
 } from "./core/types";
-import { demoBoard } from "./core/demo";
+import { useProject } from "./workspace/useProject";
 import {
   boardFromHands,
-  handText,
-  parseHand,
   validate,
   next,
-  turn,
   side,
-  legalCards,
   play,
   suit,
-  rank,
   remainingTricks,
-  score,
-  sortCards,
 } from "./core/cards";
 import { importBoards, exportPbn } from "./core/formats";
 import { compute, cancelAll } from "./engine/client";
-import { recognize, type Recognition } from "./vision/recognize";
-import CardPicker from "./components/CardPicker";
-import ImageReview from "./components/ImageReview";
-import LeadConstraints, {type AuctionDraft} from "./components/LeadConstraints";
+import {type AuctionDraft} from "./components/LeadConstraints";
 import {twoHandPosition} from "./core/two-hand";
 import type {TwoHandLineResult} from "./engine/two-hand-line";
 import {validateConstraints} from "./engine/lead-constraints";
 import { chooseOptimal } from "./engine/line-policy";
-import { getTable, tableKey, canCalculateTable } from "./engine/table-client";
+import { getTable, canCalculateTable } from "./engine/table-client";
 import { boardMetadata, nextBoardNumber } from "./core/board-number";
-import { classifyPlay, PLAY_KNOWLEDGE } from "./core/play-knowledge";
 
-type Branch = {
-  id: string;
-  name: string;
-  positions: Position[];
-  cursor: number;
-};
-type Session = { branches: Branch[]; active: string };
-type Stored = {
-  version: 1;
-  boards: Board[];
-  selected: number;
-  sessions: Record<string, Session>;
-};
-const STORAGE = "tricktrace.v1";
+import { editSession, seedSession, type Session } from "./core/project";
+import { fmt } from "./components/format";
+import BridgeTable from "./components/BridgeTable";
+import MovesPanel from "./components/MovesPanel";
+import { useTable } from "./workspace/useTable";
+import { useImport } from "./workspace/useImport";
+import { rankLeads } from "./engine/lead-pool";
+const Editor = lazy(() => import("./components/Editor"));
+const LeadConstraints = lazy(() => import("./components/LeadConstraints"));
 const THEME_STORAGE = "tricktrace.theme";
 type Theme = "light" | "dark";
 function initialTheme(): Theme {
@@ -101,25 +81,6 @@ function initialTheme(): Theme {
   }
   return "light";
 }
-function initial(): Stored {
-  try {
-    const x = JSON.parse(localStorage.getItem(STORAGE) || "null");
-    if (x?.version === 1 && x.boards?.length) {
-      x.boards.forEach((b: Board) => {
-        if (validate(b.position, false).length) throw Error();
-      });
-      return {
-        ...x,
-        selected: Math.min(x.selected ?? 0, x.boards.length - 1),
-        sessions: x.sessions ?? {},
-      };
-    }
-  } catch {
-    /* Invalid local data never reaches the solver. */
-  }
-  return { version: 1, boards: [demoBoard()], selected: 0, sessions: {} };
-}
-const fmt = (c: Card) => SYMBOL[suit(c)] + c.slice(1).replace("T", "10");
 const contractText = (p: Position) =>
   `${p.contract.level}${p.contract.strain === "NT" ? "NT" : SYMBOL[p.contract.strain]}${"X".repeat(p.contract.doubled)} · ${translate(LABEL[p.contract.declarer])}`;
 function download(name: string, text: string, mime = "text/plain") {
@@ -129,43 +90,23 @@ function download(name: string, text: string, mime = "text/plain") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function seedSession(b: Board): Session {
-  const id = crypto.randomUUID();
-  return {
-    active: id,
-    branches: [
-      {
-        id,
-        name: "原始牌路",
-        positions: [structuredClone(b.position)],
-        cursor: 0,
-      },
-    ],
-  };
-}
 export default function App() {
   const [locale, setLocale] = useLocale();
   useEffect(() => {
     document.documentElement.lang = locale;
     document.title = locale === "en" ? "TrickTrace · Bridge Analysis" : "墩迹 TrickTrace · 桥牌分析";
   }, [locale]);
-  const [store, setStore] = useState<Stored>(initial),
+  const {store, setStore, storageError, dismissStorageError} = useProject(),
     [theme, setTheme] = useState<Theme>(initialTheme),
-    [editing, setEditing] = useState<Board | null>(null),
-    [imageResult, setImageResult] = useState<Recognition | null>(null),
-    [imageURL, setImageURL] = useState("");
+    [editing, setEditing] = useState<Board | null>(null);
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null),
-    [table, setTable] = useState<{
-      table: number[][];
-      par: { score: number; contracts: string[] };
-    } | null>(null),
     [lineResult, setLineResult] = useState<{
       line: Line;
       tactics: { items: Tactic[]; complete: boolean; examined: number };
     } | null>(null),
     [lineOpen, setLineOpen] = useState(false);
-  const [busy, setBusy] = useState(""),
-    [progress, setProgress] = useState(0),
+  const [solverBusy, setBusy] = useState(""),
+    [solverProgress, setProgress] = useState(0),
     [error, setError] = useState(""),
     [tab, setTab] = useState<"moves" | "table" | "experiment" | "lead">(
       "moves",
@@ -179,17 +120,16 @@ export default function App() {
     [sample, setSample] = useState<TwoHandLineResult | null>(null),
     [leadSample, setLeadSample] = useState<import('./engine/lead-pool').LeadResult | null>(null),
     [leadMode, setLeadMode] = useState<'beat'|'exact'>('beat'),
-    [leadInputValid, setLeadInputValid] = useState(true),
+    [leadInputValid, setLeadInputValid] = useState(false),
     [leadCount, setLeadCount] = useState(1000),
     [leadConstraints, setLeadConstraints] = useState<Constraint[]>([]),
-    [sampleInputValid, setSampleInputValid] = useState(true),
+    [sampleInputValid, setSampleInputValid] = useState(false),
     [singleDummyEnabled, setSingleDummyEnabled] = useState(false),
     [sampleCount, setSampleCount] = useState(128),
     [sampleSeed, setSampleSeed] = useState(20260905),
     [objective, setObjective] = useState<"contract" | "tricks">("contract"),
     [sampleConstraints, setSampleConstraints] = useState<Constraint[]>([]),
     [observed, setObserved] = useState(""),
-    [tableError, setTableError] = useState(""),
     [review, setReview] = useState<(Move & { seat: Seat })[] | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null),
     gen = useRef(0),
@@ -202,9 +142,17 @@ export default function App() {
     position = branch?.positions[branch.cursor] ?? board.position,
     full = SEATS.every((s) => position.hands[s] !== null),
     errors = validate(position, full),
-    currentSeat = turn(position),
-    totalPlayed = position.history.length * 4 + position.current.length,
-    baseline = branch?.positions[0] ?? board.position;
+    totalPlayed = position.history.length * 4 + position.current.length;
+  function editBoard() {
+    cancelImport();
+    setEditing(structuredClone(board));
+  }
+  const {fileInput, cancelImport, image, importing} = useImport({
+    boardId:board.id, editing, setEditing, setStore, addBoards, setError,
+    stop:() => {setAuto(false);setPaste(false);setHelp(false);}
+  });
+  const busy = importing !== null ? "正在本地识别图片" : solverBusy;
+  const progress = importing ?? solverProgress;
   const auctionSource=board.auction.join(' ');
   const auctionDraft=useMemo(()=>auctionDrafts[board.id]?.source===auctionSource?auctionDrafts[board.id].draft:{calls:auctionSource,overrides:[]},[auctionDrafts,board.id,auctionSource]);
   const updateAuctionDraft=(draft:AuctionDraft)=>{
@@ -213,30 +161,19 @@ export default function App() {
   };
   let sampleReadiness='';
   try { twoHandPosition(position); } catch(e) { sampleReadiness=(e as Error).message; }
-  const available =
-    full && !errors.length && remainingTricks(position)
-      ? legalCards(position)
-      : [];
   useEffect(()=>{setLeadSample(null);},[board.id]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#0b1513" : "#f4f5f1");
+      ?.setAttribute("content", theme === "dark" ? "#0b1513" : "#f2f6f7");
     try {
       localStorage.setItem(THEME_STORAGE, theme);
     } catch {
       /* The selected theme still applies for this session. */
     }
   }, [theme]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE, JSON.stringify(store));
-    } catch {
-      setError("本地存储空间不足，请导出项目 JSON 保存进度");
-    }
-  }, [store]);
   useEffect(() => {
     const id = ++gen.current;
     cancelAll();
@@ -248,6 +185,7 @@ export default function App() {
     setBusy("");
     setError("");
     if (!full || errors.length) return;
+    setProgress(0);
     setBusy("正在分析当前局面");
     compute<Evaluation>("solve", [position])
       .then((e) => {
@@ -263,23 +201,7 @@ export default function App() {
       gen.current++;
     };
   }, [board.id, position]);
-  const boardTableKey = tableKey(board);
-  useEffect(() => {
-    let active = true;
-    setTable(null);
-    setTableError("");
-    if (canCalculateTable(board) && !validate(board.position).length)
-      getTable(board)
-        .then((result) => {
-          if (active) setTable(result);
-        })
-        .catch((e) => {
-          if (active) setTableError(e.message);
-        });
-    return () => {
-      active = false;
-    };
-  }, [boardTableKey]);
+  const {table, tableError} = useTable(board);
   const leadChoice =
     position.history[0]?.cards[0]?.card ?? position.current[0]?.card ?? "";
   async function task<T>(
@@ -288,7 +210,7 @@ export default function App() {
     args: unknown[],
     apply: (result: T) => void,
   ) {
-    const id = gen.current;
+    const id = ++gen.current;
     setBusy(label);
     setProgress(0);
     setError("");
@@ -296,7 +218,7 @@ export default function App() {
       const r = await compute<T>(
         method,
         args,
-        setProgress,
+        n => {if (gen.current === id) setProgress(n);},
         method === "openingLead" || method === "twoHandLine" ? 1800000 : method === "sample" ? 300000 : 180000,
       );
       if (id === gen.current) apply(r);
@@ -311,9 +233,7 @@ export default function App() {
       ...old,
       sessions: {
         ...old.sessions,
-        [board.id]: fn(
-          structuredClone(old.sessions[board.id] ?? seedSession(board)),
-        ),
+        [board.id]: editSession(old.sessions[board.id] ?? seedSession(board), fn),
       },
     }));
   }
@@ -413,20 +333,12 @@ export default function App() {
       setAuto(true);
     } else advance();
   }
-  const shownCards = position.current.length
-    ? position.current
-    : (position.history.at(-1)?.cards ?? []);
-  const completedVisible =
-    position.current.length === 0 && position.history.length > 0;
-  const shownTrickNumber =
-    position.won[0] + position.won[1] + (completedVisible ? 0 : 1);
-
   function addBoards(boards: Board[]) {
-    setStore((old) => ({
-      ...old,
-      boards: [...old.boards, ...boards],
-      selected: old.boards.length,
-    }));
+    setStore((old) => {
+      const ids = new Set(old.boards.map(b => b.id));
+      const additions = boards.map(b => ids.has(b.id) ? {...b,id:crypto.randomUUID()} : b);
+      return {...old, boards: [...old.boards,...additions], selected: old.boards.length};
+    });
     setPaste(false);
   }
   function deleteBoard(index: number) {
@@ -457,54 +369,6 @@ export default function App() {
     const blank=boardFromHands(['?','?','?','?']);Object.assign(blank,boardMetadata(1));blank.name='新牌局 1';
     setStore({version:1,boards:[blank],selected:0,sessions:{}});
   }
-  async function fileInput(file: File) {
-    setError("");
-    if (file.type.startsWith("image/")) {
-      setBusy("正在本地识别图片");
-      setProgress(0);
-      try {
-        const result = await recognize(file, setProgress);
-        setImageResult(result);
-        if (imageURL) URL.revokeObjectURL(imageURL);
-        setImageURL(URL.createObjectURL(file));
-        setEditing(result.board);
-      } catch (e) {
-        setError((e as Error).message);
-      } finally {
-        setBusy("");
-      }
-    } else {
-      try {
-        const bytes = await file.arrayBuffer();
-        let text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        if (file.name.endsWith(".json")) {
-          const x = JSON.parse(text);
-          if (x.version === 1 && x.sessions) {
-            importBoards(text, file.name);
-            setStore({
-              ...x,
-              selected: Math.min(x.selected ?? 0, x.boards.length - 1),
-            });
-            return;
-          }
-        }
-        addBoards(importBoards(text, file.name));
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    }
-  }
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const f = [...(e.clipboardData?.files ?? [])][0];
-      if (f) {
-        e.preventDefault();
-        void fileInput(f);
-      }
-    };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [imageURL]);
   function acceptEdit(b: Board) {
     setAuto(false);
     const e = validate(b.position, false);
@@ -529,8 +393,8 @@ export default function App() {
             sessions,
           };
     });
+    cancelImport();
     setEditing(null);
-    setImageResult(null);
     setError("");
   }
   function generate() {
@@ -598,75 +462,28 @@ export default function App() {
       setError((e as Error).message);
     }
   }
-  const suitCards = (s: Seat, t: string) =>
-    (position.hands[s] ?? [])
-      .filter((c) => suit(c) === t)
-      .sort((a, b) => rank(b) - rank(a));
-  function hand(s: Seat) {
-    const active = s === currentSeat && remainingTricks(position) > 0;
-    return (
-      <div className={`hand hand-${s} ${active ? "active" : ""}`} key={s}>
-        <div className="hand-heading">
-          <span>
-            <b>{s}</b> {translate(LABEL[s])}{translate("家")}{" "}
-            {s === position.contract.declarer ? (
-              <em>{translate("庄家")}</em>
-            ) : s === next(position.contract.declarer, 2) ? (
-              <em>{translate("明手")}</em>
-            ) : null}
-          </span>
-          <small>{position.hands[s]?.length ?? "?"}{translate(" 张")}</small>
-        </div>
-        {position.hands[s] === null ? (
-          <div className="unknown-hand">{translate("未知手牌 ")}<span>{translate("保留信息边界")}</span>
-          </div>
-        ) : (
-          SUITS.map((t) => (
-            <div
-              className={`suit-row ${t === "H" || t === "D" ? "red" : ""}`}
-              key={t}
+  const exportsMenu = <>
+    <button
+              onClick={() => {
+                try {
+                  download("TrickTrace.pbn", exportPbn(store.boards));
+                } catch (e) {
+                  setError((e as Error).message);
+                }
+              }}
             >
-              <span className="suit-symbol">{SYMBOL[t]}</span>
-              <div>
-                {suitCards(s, t).map((c) => {
-                  const m = evaluation?.moves.find((x) => x.card === c),
-                    enabled = active && available.includes(c) && !busy;
-                  return (
-                    <button
-                      key={c}
-                      className={`card-rank ${m?.optimal ? "best" : ""}`}
-                      disabled={!enabled}
-                      onClick={() => playCard(c)}
-                      title={
-                        m ? translate("{0}：庄家 {1} 墩{2}", [fmt(c), m.tricks,
-                          m.optimal ? translate(" · 最优") : translate(" · 损失 {0} 墩", [m.loss])]) : fmt(c)
-                      }
-                    >
-                      {c[1] === "T" ? "10" : c[1]}
-                      {m && <i>{m.tricks}</i>}
-                    </button>
-                  );
-                })}
-                {!suitCards(s, t).length && <span className="void">—</span>}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-    );
-  }
-  const displaySeats = [
-    SEATS[rot % 4],
-    SEATS[(rot + 1) % 4],
-    SEATS[(rot + 2) % 4],
-    SEATS[(rot + 3) % 4],
-  ];
-  const tricks = evaluation?.tricks,
-    target = position.contract.level + 6,
-    vulnerable =
-      board.vulnerability === "All" ||
-      board.vulnerability ===
-        (side(position.contract.declarer) === 0 ? "NS" : "EW");
+              <Download size={16} />{translate(" 导出 PBN")}</button>
+            <button
+              onClick={() =>
+                download(
+                  "TrickTrace.json",
+                  JSON.stringify(store, null, 2),
+                  "application/json",
+                )
+              }
+            >
+              <Layers size={16} />{translate(" 保存完整项目")}</button>
+  </>;
   return (
     <div
       className="app"
@@ -690,12 +507,12 @@ export default function App() {
         </a>
         <nav>
           <span className="nav-active">{translate("分析工作台")}</span>
-          <button onClick={() => setHelp(true)}>{translate("使用指南 ")}<ArrowUpRight size={15} />
+          <button aria-label={translate("使用指南")} onClick={() => setHelp(true)}><CircleHelp size={16}/>{translate("使用指南")}
           </button>
         </nav>
         <div className="header-preferences">
           <span className="local-badge">
-            <span />{translate(" 本地计算 · 图片不上传")}
+            <ShieldCheck size={15}/>{translate(" 本地计算 · 图片不上传")}
           </span>
           <button
             className="language-toggle"
@@ -730,16 +547,12 @@ export default function App() {
       </header>
       <main>
         <aside className="sidebar">
-          <div className="eyebrow">
-            YOUR BOARDS{" "}
-            <span>{String(store.boards.length).padStart(2, "0")}</span>
-          </div>
           <button
             className="upload-zone"
             onClick={() => uploadRef.current?.click()}
-            disabled={!!busy}
+            disabled={!!solverBusy && importing === null}
           >
-            <ScanLine size={29} />
+            <ScanLine size={26} />
             <strong>{translate("导入你的牌局")}</strong>
             <span>{translate("截图、PBN、DLM 或 LIN")}</span>
             <small>{translate("拖放到此处，或直接粘贴截图")}</small>
@@ -757,8 +570,7 @@ export default function App() {
           <div className="input-actions">
             <button
               onClick={() => {
-                setImageResult(null);
-                setImageURL("");
+                cancelImport();
                 const b = boardFromHands(["?", "?", "?", "?"]);
                 Object.assign(b, boardMetadata(nextBoardNumber(store.boards)));
                 b.name = `牌局 ${b.number}`;
@@ -766,7 +578,7 @@ export default function App() {
               }}
             >
               <Plus size={16} />{translate(" 手动输入")}</button>
-            <button onClick={() => setPaste(true)}>
+            <button onClick={() => {cancelImport();setPaste(true);}}>
               <Copy size={15} />{translate(" 粘贴牌谱")}</button>
           </div>
           <button
@@ -791,6 +603,10 @@ export default function App() {
             </span>
             <i aria-hidden="true" />
           </button>
+          <div className="eyebrow">
+            {translate("我的牌例")}
+            <span>{String(store.boards.length).padStart(2, "0")}</span>
+          </div>
           <div className="board-list">
             {store.boards.map((b, i) => (
               <div className="board-item-row" key={b.id}>
@@ -810,7 +626,6 @@ export default function App() {
                         : b.vulnerability + " 有局")}
                     </small>
                   </span>
-                  {store.selected === i && <ArrowRight size={16} />}
                 </button>
                 <button
                   className="delete-board"
@@ -825,45 +640,21 @@ export default function App() {
             ))}
           </div>
           <div className="sidebar-bottom">
-            <button
-              onClick={() => {
-                try {
-                  download("TrickTrace.pbn", exportPbn(store.boards));
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}
-            >
-              <Download size={16} />{translate(" 导出 PBN")}</button>
-            <button
-              onClick={() =>
-                download(
-                  "TrickTrace.json",
-                  JSON.stringify(store, null, 2),
-                  "application/json",
-                )
-              }
-            >
-              <Layers size={16} />{translate(" 保存完整项目")}</button>
+            {exportsMenu}
             <div className="footnote">{translate("DDS 3 · 四家已知时精确求解")}<br />{translate("两家牌模式使用概率估计")}</div>
           </div>
         </aside>
         <section className="workspace">
           <div className="workspace-heading">
             <div>
-              <div className="eyebrow">THE ANALYSIS ROOM</div>
               <h1>{board.name}</h1>
             </div>
             <div className="board-actions">
-            <button className="light-button" onClick={()=>deleteBoard(store.selected)}><Trash2 size={15}/>{translate(" 删除当前牌例")}</button>
-            <button className="light-button" onClick={clearBoards}><Trash2 size={15}/>{translate(" 清空全部")}</button>
+            <button className="light-button destructive" aria-label={translate("删除当前牌例")} title={translate("删除当前牌例")} onClick={()=>deleteBoard(store.selected)}><Trash2 size={16}/></button>
+            <button className="light-button destructive" aria-label={translate("清空全部")} title={translate("清空全部")} onClick={clearBoards}><ListX size={18}/><span>{translate("清空全部")}</span></button>
             <button
-              className="light-button"
-              onClick={() => {
-                setImageResult(null);
-                setImageURL("");
-                setEditing(structuredClone(board));
-              }}
+              className="light-button edit-action"
+              onClick={editBoard}
             >
               <Settings2 size={16} />{translate(" 编辑牌局")}</button>
             </div>
@@ -873,11 +664,7 @@ export default function App() {
             <button
               className="contract-chip"
               aria-label={translate("修改定约")}
-              onClick={() => {
-                setImageResult(null);
-                setImageURL("");
-                setEditing(structuredClone(board));
-              }}
+              onClick={editBoard}
             >
               {translate(contractText(position))}
             </button>
@@ -899,10 +686,10 @@ export default function App() {
             >
               <RotateCcw size={15} />{translate(" 旋转牌桌")}</button>
           </div>
-          {(error || errors.length > 0) && (
+          {(error || storageError || errors.length > 0) && (
             <div className="notice error" role="alert">
-              {translate(error || errors.join("；"))}
-              <button onClick={() => setError("")} aria-label={translate("关闭")}>
+              {translate(error || storageError || errors.join("；"))}
+              <button onClick={() => error ? setError("") : dismissStorageError()} aria-label={translate("关闭")}>
                 <X size={15} />
               </button>
             </div>
@@ -912,53 +699,10 @@ export default function App() {
           )}
           <div className="analysis-grid">
             <div className="table-section">
-              <div className="bridge-table">
-                <div className="felt-label">TRICKTRACE / DOUBLE DUMMY</div>
-                <div className="north">{hand(displaySeats[0])}</div>
-                <div className="east">{hand(displaySeats[1])}</div>
-                <div className="south">{hand(displaySeats[2])}</div>
-                <div className="west">{hand(displaySeats[3])}</div>
-                <div className="trick-center">
-                  <div className="trick-caption">{translate("第 {0} 墩", [Math.min(13, shownTrickNumber)])}</div>
-                  <div
-                    className={`played-cards ${completedVisible ? "completed-trick" : ""}`}
-                  >
-                    {shownCards.length ? (
-                      shownCards.map((c) => (
-                        <div
-                          className={`played-card played-position-${displaySeats.indexOf(c.seat)} ${suit(c.card) === "H" || suit(c.card) === "D" ? "red" : ""}`}
-                          key={c.seat}
-                        >
-                          <small>{translate(c.seat)}</small>
-                          {fmt(c.card)}
-                        </div>
-                      ))
-                    ) : (
-                      <div className="lead-placeholder">
-                        <span>{translate(currentSeat)}</span>
-                        {translate(remainingTricks(position)
-                          ? `${LABEL[currentSeat]}家引牌`
-                          : "牌局结束")}
-                      </div>
-                    )}
-                  </div>
-                  <div className="trick-winner">
-                    {translate(completedVisible
-                      ? `${LABEL[position.history.at(-1)!.winner]}家赢墩`
-                      : "")}
-                  </div>
-                  <div className="trick-score">
-                    <span>
-                      NS <b>{position.won[0]}</b>
-                    </span>
-                    <i>:</i>
-                    <span>
-                      EW <b>{position.won[1]}</b>
-                    </span>
-                  </div>
-                </div>
-              </div>
+              <BridgeTable position={position} rotation={rot} evaluation={evaluation}
+                disabled={!!busy || !full || !!errors.length} playCard={playCard} />
               <div className="playback">
+                <progress value={totalPlayed} max="52" aria-label={translate("出牌进度")} />
                 <div>
                   <button
                     title={translate("返回分支起点")}
@@ -1107,7 +851,7 @@ export default function App() {
                   >{translate("首攻")}</button>
                 )}
               </div>
-              {busy && (
+              {busy && importing === null && (
                 <div className="computing" role="status">
                   <LoaderCircle size={17} className="spin" />
                   <span>
@@ -1128,87 +872,8 @@ export default function App() {
               )}
               {tab === "moves" && (
                 <>
-                  <div className="result-hero">
-                    <div className="eyebrow">DECLARER TRICKS</div>
-                    <div className="trick-total">
-                      {tricks ?? "—"}
-                      <span>/ 13</span>
-                    </div>
-                    <p>
-                      {tricks === undefined
-                        ? translate("选择定约后查看四明手结果")
-                        : translate("最佳攻防下{0}{1}", [translate(tricks >= target ? "可完成定约" : "无法完成定约"),
-                          tricks === target ? "" : ` · ${tricks >= target ? "+" : ""}${tricks - target}`])}
-                    </p>
-                    {tricks !== undefined && (
-                      <small>{translate("定约得分")}{" "}
-                        {score(
-                          position.contract.level,
-                          position.contract.strain,
-                          position.contract.doubled,
-                          vulnerable,
-                          tricks,
-                        ) > 0
-                          ? "+"
-                          : ""}
-                        {score(
-                          position.contract.level,
-                          position.contract.strain,
-                          position.contract.doubled,
-                          vulnerable,
-                          tricks,
-                        )}
-                      </small>
-                    )}
-                  </div>
-                  <div className="moves-heading">
-                    <strong>
-                      {translate(LABEL[currentSeat])}{translate("家可选出牌 ·")}{" "}
-                      {translate(PLAY_KNOWLEDGE[classifyPlay(position)].label)}
-                    </strong>
-                    <span>{translate("庄家最终墩数")}</span>
-                  </div>
-                  <div className="move-list">
-                    {evaluation?.moves.map((m) => (
-                      <button
-                        disabled={!!busy}
-                        key={m.card}
-                        onClick={() => playCard(m.card)}
-                        className={m.optimal ? "optimal" : ""}
-                      >
-                        <span
-                          className={
-                            ["H", "D"].includes(suit(m.card)) ? "red" : ""
-                          }
-                        >
-                          {fmt(m.card)}
-                        </span>
-                        <small>
-                          {translate(PLAY_KNOWLEDGE[classifyPlay(position, m.card)].label)}{" "}
-                          · {translate(m.optimal ? "最优选择" : `损失 ${m.loss} 墩`)}
-                        </small>
-                        <b>{m.tricks}</b>
-                        {m.optimal ? <Check size={14} /> : <span />}
-                      </button>
-                    ))}
-                    {!evaluation && !busy && (
-                      <div className="empty-small">
-                        {translate(full ? "等待求解" : "只知道两家牌时，请使用实验分析。")}
-                      </div>
-                    )}
-                  </div>
-                  <p className="result-note">{translate("绿色标记表示当前行动方的最优牌。多张牌可以同样最优；每出一张，重新评估。")}</p>
-                  <details className="play-knowledge">
-                    <summary>{translate("基本出牌库")}</summary>
-                    {Object.values(PLAY_KNOWLEDGE).map((item) => (
-                      <p key={item.label}>
-                        <strong>{translate(item.label)}</strong>
-                        <span>{translate(item.short)}</span>
-                        <small>{translate(item.principle)}</small>
-                      </p>
-                    ))}
-                    <footer>{translate("规则只解释出牌角色；具体选择仍须通过 DDS，不覆盖会损失墩数的结果。")}</footer>
-                  </details>
+                  <MovesPanel board={board} position={position} evaluation={evaluation}
+                    busy={!!busy} full={full} playCard={playCard} />
                   {board.record.length > 0 && (
                     <button
                       className="light-button"
@@ -1318,21 +983,24 @@ export default function App() {
                         type="number"
                         min="16"
                         max="2000"
+                        disabled={!!busy}
                         value={sampleCount}
-                        onChange={(e) => setSampleCount(Number(e.target.value))}
+                        onChange={(e) => {setSampleCount(Number(e.target.value));setSample(null);}}
                       />
                     </label>
                     <label>{translate("随机种子")}<input
                         type="number"
+                        disabled={!!busy}
                         value={sampleSeed}
-                        onChange={(e) => setSampleSeed(Number(e.target.value))}
+                        onChange={(e) => {setSampleSeed(Number(e.target.value));setSample(null);setLeadSample(null);}}
                       />
                     </label>
                   </div>
                   <label>{translate("分析目标")}<select
+                      disabled={!!busy}
                       value={objective}
                       onChange={(e) =>
-                        setObjective(e.target.value as typeof objective)
+                        {setObjective(e.target.value as typeof objective);setSample(null);}
                       }
                     >
                       <option value="contract">{translate("做成／击败定约优先")}</option>
@@ -1342,7 +1010,7 @@ export default function App() {
                   <details>
                     <summary>{translate("叫牌与牌型约束")}</summary>
                     <fieldset disabled={!!busy} className="lead-config">
-                      <LeadConstraints
+                      <Suspense fallback={<LoaderCircle className="spin"/>}><LeadConstraints
                         key={`${board.id}-sample`}
                         declarer={position.contract.declarer}
                         dealer={board.dealer}
@@ -1354,7 +1022,7 @@ export default function App() {
                         auctionLabel={translate("两家牌分析叫牌")}
                         onValidityChange={setSampleInputValid}
                         onChange={cs=>{setSampleConstraints(cs);setSample(null);}}
-                      />
+                      /></Suspense>
                     </fieldset>
                   </details>
                   <button
@@ -1440,7 +1108,7 @@ export default function App() {
                       </label>
                     </div>
                   </div>
-                  <fieldset disabled={!!busy} className="lead-config"><LeadConstraints key={board.id} leader={board.position.leader} declarer={board.position.contract.declarer} dealer={board.dealer} auction={board.auction} draft={auctionDraft} onDraftChange={updateAuctionDraft} vulnerability={board.vulnerability} editableSeats={[...SEATS]} onValidityChange={setLeadInputValid} onChange={cs=>{setLeadConstraints(cs);setLeadSample(null);}} /></fieldset>
+                  <fieldset disabled={!!busy} className="lead-config"><Suspense fallback={<LoaderCircle className="spin"/>}><LeadConstraints key={board.id} leader={board.position.leader} declarer={board.position.contract.declarer} dealer={board.dealer} auction={board.auction} draft={auctionDraft} onDraftChange={updateAuctionDraft} vulnerability={board.vulnerability} editableSeats={[...SEATS]} onValidityChange={setLeadInputValid} onChange={cs=>{setLeadConstraints(cs);setLeadSample(null);}} /></Suspense></fieldset>
                   <label>{translate("求解模式")}<select aria-label={translate("首攻求解模式")} disabled={!!busy} value={leadMode} onChange={e=>{setLeadMode(e.target.value as 'beat'|'exact');setLeadSample(null);}}>
                       <option value="beat">{translate("快速 · 仅击败率")}</option>
                       <option value="exact">{translate("精确 · 击败率与平均墩数")}</option>
@@ -1458,7 +1126,7 @@ export default function App() {
                       <p>{translate("请录入未出牌的原始牌局，至少补齐首攻方 13 张牌；其他三家无需修改。")}</p>
                       <button
                         className="light-button"
-                        onClick={() => setEditing(structuredClone(board))}
+                        onClick={editBoard}
                       >
                         <Settings2 size={14} />{translate(" 编辑当前牌局")}</button>
                     </div>
@@ -1467,9 +1135,10 @@ export default function App() {
                       <div className="sample-fields">
                         <label>{translate("随机种子")}<input
                             type="number"
+                            disabled={!!busy}
                             value={sampleSeed}
                             onChange={(e) =>
-                              setSampleSeed(Number(e.target.value))
+                              {setSampleSeed(Number(e.target.value));setSample(null);setLeadSample(null);}
                             }
                           />
                         </label>
@@ -1478,7 +1147,7 @@ export default function App() {
                           disabled={!!busy||leadMode==='beat'}
                           value={leadMode==='beat'?'contract':objective}
                           onChange={(e) =>
-                            {setObjective(e.target.value as typeof objective);setLeadSample(null);}
+                            {setObjective(e.target.value as typeof objective);setSample(null);}
                           }
                         >
                           <option value="contract">{translate("击败定约概率优先")}</option>
@@ -1518,7 +1187,7 @@ export default function App() {
                         <span>{leadSample.samples}{translate(" 个有效分布 / 目标 ")}{leadCount}{translate(" · 尝试 ")}{leadSample.attempts}{translate(" 次")}{translate(leadSample.samples<leadCount?' · 未达到目标，约束接受率较低':'')}</span>
                         <small>{translate("种子 ")}{leadSample.seed} · {leadSample.workers}{translate(" 个线程 · 采样 ")}{(leadSample.samplingMs/1000).toFixed(1)}{translate(" 秒 / 求解 ")}{(leadSample.solveMs/1000).toFixed(1)}{translate(" 秒")}</small>
                       </div>
-                      {leadSample.moves.map((move, index) => (
+                      {rankLeads(leadSample.moves, leadSample.mode, objective).map((move, index) => (
                         <div
                           className={
                             index === 0
@@ -1693,6 +1362,7 @@ export default function App() {
               </div>
             </section>
           )}
+          <div className="mobile-export">{exportsMenu}</div>
           <footer>
             <span className="footer-brand">
               <img src={theme === "dark" ? "/brand/tricktrace-mark-dark.png" : "/brand/tricktrace-mark.png"} alt="" />{translate("墩迹 TrickTrace")}</span>
@@ -1707,17 +1377,27 @@ export default function App() {
           </footer>
         </section>
       </main>
+      {importing !== null && (
+        <div className="import-progress" role="status">
+          <LoaderCircle className="spin" size={18}/>
+          <span>{translate("本地识别中")} · {Math.round(importing)}%</span>
+          <progress value={importing} max="100" />
+          <button onClick={cancelImport} title={translate("取消计算")} aria-label={translate("取消计算")}><X size={16}/></button>
+        </div>
+      )}
       {editing && (
-        <Editor
+        <Suspense fallback={<div className="modal-backdrop"><LoaderCircle className="spin" /></div>}><Editor
+          key={editing.id}
           board={editing}
-          imageURL={imageResult ? imageURL : ""}
-          recognition={imageResult}
+          imageURL={image?.url ?? ""}
+          recognition={image?.result ?? null}
           onClose={() => {
+            cancelImport();
             setEditing(null);
-            setImageResult(null);
+
           }}
           onSave={acceptEdit}
-        />
+        /></Suspense>
       )}
       {paste && (
         <div className="modal-backdrop">
@@ -1775,287 +1455,6 @@ export default function App() {
           </section>
         </div>
       )}
-    </div>
-  );
-}
-function Editor({
-  board,
-  imageURL,
-  recognition,
-  onClose,
-  onSave,
-}: {
-  board: Board;
-  imageURL: string;
-  recognition: Recognition | null;
-  onClose: () => void;
-  onSave: (b: Board) => void;
-}) {
-  const [b, setB] = useState(() => structuredClone(board)),
-    [hands, setHands] = useState(() =>
-      SEATS.map((s) => handText(board.position.hands[s])),
-    ),
-    [err, setErr] = useState(""),
-    [inputMode, setInputMode] = useState<"cards" | "text">("cards"),
-    [current, setCurrent] = useState(() =>
-      board.position.current.map((c) => c.card).join(" "),
-    );
-  const patch = (fn: (b: Board) => void) =>
-    setB((old) => {
-      const q = structuredClone(old);
-      fn(q);
-      return q;
-    });
-  function save() {
-    try {
-      const q = structuredClone(b);
-      SEATS.forEach((s, i) => (q.position.hands[s] = parseHand(hands[i])));
-      q.position.current = current.trim()
-        ? current
-            .toUpperCase()
-            .replace(/10/g, "T")
-            .split(/\s+/)
-            .map((card, i) => ({
-              seat: next(q.position.leader, i),
-              card: card as Card,
-            }))
-        : [];
-      const e = validate(q.position, false);
-      if (e.length) throw Error(e.join("；"));
-      q.warnings = [];
-      onSave(q);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  }
-  return (
-    <div className="modal-backdrop">
-      <section className={`modal editor ${imageURL ? "with-image" : ""}`}>
-        <button className="close" onClick={onClose} aria-label={translate("关闭")}>
-          <X />
-        </button>
-        <div className="editor-content">
-          <div className="eyebrow">
-            {translate(imageURL ? "RECOGNITION REVIEW" : "DEAL EDITOR")}
-          </div>
-          <h2>{translate(imageURL ? "核对识别结果" : "编辑牌局")}</h2>
-          <p>
-            {translate(imageURL
-              ? "先确认牌张与方位，再开始分析。标为未知的信息不会自动猜填。"
-              : "手牌依次为 ♠ ♥ ♦ ♣，以点分隔。缺门用 -，未知整手用 ?。")}
-          </p>
-          {recognition && (
-            <div className="notice">{translate(recognition.warnings.join("；"))}</div>
-          )}
-          {err && (
-            <div role="alert" className="notice error">
-              {translate(err)}
-            </div>
-          )}
-          <div className="editor-number">
-            <label>{translate("第几副牌")}<input
-                type="number"
-                min="1"
-                max="99"
-                value={b.number ?? 1}
-                onChange={(e) => {
-                  try {
-                    const n = Number(e.target.value);
-                    const meta = boardMetadata(n);
-                    patch((q) => {
-                      if (/^牌局 \d+$/.test(q.name)) q.name = `牌局 ${n}`;
-                      Object.assign(q, meta);
-                    });
-                    setErr("");
-                  } catch (e) {
-                    setErr((e as Error).message);
-                  }
-                }}
-              />
-            </label>
-            <span>{translate("按编号自动设置发牌人和局况")}<br />{translate("可在下方单独调整")}</span>
-          </div>
-          <label>{translate("牌局名称")}<input
-              value={b.name}
-              onChange={(e) => patch((q) => (q.name = e.target.value))}
-            />
-          </label>
-          <div className="editor-input-tabs">
-            <button
-              aria-pressed={inputMode === "cards"}
-              onClick={() => setInputMode("cards")}
-            >{translate("点击选牌")}</button>
-            <button
-              aria-pressed={inputMode === "text"}
-              onClick={() => setInputMode("text")}
-            >{translate("文本输入")}</button>
-          </div>
-          {inputMode === "cards" && (
-            <CardPicker hands={hands} onChange={setHands} />
-          )}
-          <div className="hand-inputs" hidden={inputMode !== "text"}>
-            {SEATS.map((s, i) => (
-              <label key={s}>
-                <span>
-                  {s} · {translate(LABEL[s])}{translate("家")}</span>
-                <input
-                  value={hands[i]}
-                  onChange={(e) =>
-                    setHands((old) =>
-                      old.map((v, j) => (i === j ? e.target.value : v)),
-                    )
-                  }
-                  spellCheck={false}
-                />
-                <small>
-                  {(() => {
-                    try {
-                      return parseHand(hands[i])?.length ?? "?";
-                    } catch {
-                      return "!";
-                    }
-                  })()}{" "}{translate("张")}</small>
-              </label>
-            ))}
-          </div>
-          <div className="editor-fields">
-            <label>{translate("定约")}<select
-                value={b.position.contract.level}
-                onChange={(e) =>
-                  patch(
-                    (q) => (q.position.contract.level = Number(e.target.value)),
-                  )
-                }
-              >
-                {[1, 2, 3, 4, 5, 6, 7].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <label>{translate("将牌")}<select
-                value={b.position.contract.strain}
-                onChange={(e) =>
-                  patch(
-                    (q) =>
-                      (q.position.contract.strain = e.target
-                        .value as Position["contract"]["strain"]),
-                  )
-                }
-              >
-                {STRAINS.map((s) => (
-                  <option key={s} value={s}>
-                    {s === "NT" ? "NT" : SYMBOL[s]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>{translate("庄家")}<select
-                value={b.position.contract.declarer}
-                onChange={(e) =>
-                  patch((q) => {
-                    q.position.contract.declarer = e.target.value as Seat;
-                    q.position.leader = next(e.target.value as Seat);
-                  })
-                }
-              >
-                {SEATS.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </label>
-            <label>{translate("加倍")}<select
-                value={b.position.contract.doubled}
-                onChange={(e) =>
-                  patch(
-                    (q) =>
-                      (q.position.contract.doubled = Number(e.target.value) as
-                        0 | 1 | 2),
-                  )
-                }
-              >
-                <option value={0}>{translate("无")}</option>
-                <option value={1}>X</option>
-                <option value={2}>XX</option>
-              </select>
-            </label>
-            <label>{translate("发牌")}<select
-                value={b.dealer}
-                onChange={(e) =>
-                  patch((q) => (q.dealer = e.target.value as Seat))
-                }
-              >
-                {SEATS.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </label>
-            <label>{translate("局况")}<select
-                value={b.vulnerability}
-                onChange={(e) =>
-                  patch(
-                    (q) =>
-                      (q.vulnerability = e.target
-                        .value as Board["vulnerability"]),
-                  )
-                }
-              >
-                {["None", "NS", "EW", "All"].map((v) => (
-                  <option key={v}>{translate(v)}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <details open={!!current}>
-            <summary>{translate("残局／当前墩设置")}</summary>
-            <div className="editor-fields">
-              <label>{translate("本墩引牌方")}<select
-                  value={b.position.leader}
-                  onChange={(e) =>
-                    patch((q) => (q.position.leader = e.target.value as Seat))
-                  }
-                >
-                  {SEATS.map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </select>
-              </label>
-              <label>{translate("NS 已得墩")}<input
-                  type="number"
-                  min="0"
-                  max="13"
-                  value={b.position.won[0]}
-                  onChange={(e) =>
-                    patch((q) => (q.position.won[0] = Number(e.target.value)))
-                  }
-                />
-              </label>
-              <label>{translate("EW 已得墩")}<input
-                  type="number"
-                  min="0"
-                  max="13"
-                  value={b.position.won[1]}
-                  onChange={(e) =>
-                    patch((q) => (q.position.won[1] = Number(e.target.value)))
-                  }
-                />
-              </label>
-            </div>
-            <label>{translate("当前墩已出牌，按顺序空格分隔")}<input
-                placeholder={translate("如 SJ S2")}
-                value={current}
-                onChange={(e) => setCurrent(e.target.value)}
-              />
-            </label>
-            <p>{translate("当前墩中的牌不应再次出现在剩余手牌中。两家牌残局需要完整历史才能确定未知牌池。")}</p>
-          </details>
-          <div className="modal-actions">
-            <button onClick={onClose}>{translate("取消")}</button>
-            <button className="primary" onClick={save}>
-              <Check size={16} />{translate(" 确认并分析")}</button>
-          </div>
-        </div>
-        {imageURL && <ImageReview url={imageURL} recognition={recognition} />}
-      </section>
     </div>
   );
 }

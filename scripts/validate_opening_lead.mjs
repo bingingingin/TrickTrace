@@ -9,6 +9,16 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {if(!sessionStorage.getItem('lead-test-initialized')){localStorage.clear();sessionStorage.setItem('lead-test-initialized','1');}});
+  await page.addInitScript(() => {
+    const Base = Worker;
+    window.leadRequests = 0;
+    window.Worker = class extends Base {
+      postMessage(data,...rest) {
+        if (data.method === "leadBatch" || data.method === "leadDeals") window.leadRequests++;
+        return super.postMessage(data,...rest);
+      }
+    };
+  });
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 120000 });
 
   const feature = page.getByRole("switch", { name: /单明手最佳首攻/ });
@@ -79,6 +89,19 @@ try {
   assert.equal(await page.getByText('快速模式不计算墩数',{exact:true}).count(),mode==='beat'?13:0);
   assert.equal(await page.locator(".best-lead em").innerText(), "首选");
 
+  if (mode === "exact") {
+    const count = await page.evaluate(() => window.leadRequests);
+    assert.ok(count > 0);
+    const selector = page.getByLabel('排序目标');
+    await selector.selectOption('tricks');
+    const averages = await page.locator(".lead-ranking .sample-move").evaluateAll(rows =>
+      rows.map(r => parseFloat(r.querySelectorAll("span")[1].textContent)));
+    assert.equal(averages.length,13);
+    assert.ok(averages.every(Number.isFinite));
+    assert.deepEqual(averages,[...averages].sort((a,b)=>a-b));
+    await selector.selectOption('contract');
+    assert.equal(await page.evaluate(() => window.leadRequests),count);
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await fs.mkdir("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/opening-lead-mobile.png", fullPage: true });
@@ -104,6 +127,8 @@ try {
     JSON.stringify(overflow),
   );
   assert.deepEqual(errors, []);
+  await page.getByLabel('随机种子').fill('12345');
+  assert.equal(await page.locator('.lead-ranking').count(),0);
   await page.getByRole('button',{name:'返回原牌局',exact:true}).click();
   assert.equal(await page.locator('.unknown-hand').count(),0);
   assert.equal(await feature.getAttribute('aria-checked'),'false');
@@ -150,6 +175,8 @@ try {
     elapsedMs,
     mode,
     timing,
+    reusedForSorting: mode === "exact" ? true : null,
+    invalidatedOnSeedChange: true,
     returnToOriginal: true,
     noVisibleCopy: true,
     ccbaAutoLink: true,
@@ -160,7 +187,7 @@ try {
     errors,
   };
   await fs.writeFile(
-    "artifacts/opening-lead-report.json",
+    mode === "exact" ? "artifacts/opening-lead-exact-report.json" : "artifacts/opening-lead-report.json",
     `${JSON.stringify(report, null, 2)}\n`,
   );
   console.log(report);

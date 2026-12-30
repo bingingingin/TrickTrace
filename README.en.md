@@ -57,6 +57,7 @@ Clearing site data can remove saved boards. Export anything you want to keep. De
 | `npm run build` | Run TypeScript checks and build production assets in `dist/` |
 | `npm test` | Run the full Vitest suite; requires the DDS submodule and native reference executable |
 | `npm run build:dds` | Rebuild browser DDS; requires Emscripten in `.tools/emsdk` |
+| `npm run test:browser` | Check both languages, responsive layouts, branch recovery, lazy loading and invalid project handling in Chrome. Start the local server first. |
 | `npm run test:lead` | Validate opening leads in the browser; start the local server and install Chrome first |
 | `npm run test:ocr` | Run private-image regressions; supply images matching the annotations, as these images are not distributed with the repository |
 

@@ -8,6 +8,7 @@ const parse = text => text === '?' ? null : text.split('.').flatMap((r, i) =>
   [...r.replace(/-/g, '')].map(rank => 'SHDC'[i] + rank));
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const results = [];
+await fs.mkdir('artifacts',{recursive:true});
 try {
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:5173/');
@@ -27,18 +28,23 @@ try {
       const expected = parse(fixture.hands[i]);
       const actual = result.board.position.hands[seat];
       return { seat, missing: (expected ?? []).filter(c => !actual?.includes(c)),
-        extra: (actual ?? []).filter(c => !expected?.includes(c)),
+        extra: (actual ?? []).filter((c, i) => !expected?.includes(c) || actual.indexOf(c) !== i),
         unknownPreserved: expected !== null || actual === null };
     });
     const p = result.board.position;
-    const stateExact = (!fixture.contract || fixture.contract === `${p.contract.level}${p.contract.strain}${p.contract.declarer}`) &&
+    const stateExact = (!fixture.auction || JSON.stringify(fixture.auction) === JSON.stringify(result.board.auction)) && (!fixture.contract || fixture.contract === `${p.contract.level}${p.contract.strain}${p.contract.declarer}`) &&
+      (!fixture.dealer || fixture.dealer === result.board.dealer) &&
+      (!fixture.vulnerability || fixture.vulnerability === result.board.vulnerability) &&
+      (!fixture.leader || fixture.leader === p.leader) &&
       (!fixture.current || JSON.stringify(fixture.current) === JSON.stringify(p.current.map(c => c.seat + c.card)));
     const exact = stateExact && differences.every(d => !d.missing.length && !d.extra.length && d.unknownPreserved);
     results.push({ file: fixture.file, width, jpegQuality: 0.85, exact, stateExact, differences });
     console.log(fixture.file, width, exact ? 'exact' : JSON.stringify(differences.filter(d => d.missing.length || d.extra.length)));
-    await fs.writeFile('docs/validation/ocr-variants.json', JSON.stringify({
+    await fs.writeFile('artifacts/ocr-variants.json', JSON.stringify({
       dataset: 'Supplied screenshot resizes and JPEG recompression; not independent',
       images: results.length, exactImages: results.filter(r => r.exact).length, results,
     }, null, 2) + '\n');
   }
 } finally { await browser.close(); }
+
+if (results.some(r => !r.exact)) throw Error("Variant recognition differs from annotations");

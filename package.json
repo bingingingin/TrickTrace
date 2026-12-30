@@ -11,7 +11,7 @@
     "test:ocr": "node scripts/validate_ocr.mjs && node scripts/report_ocr.mjs",
     "test:lead": "node scripts/validate_opening_lead.mjs",
     "build:dds": "python scripts/build_dds.py",
-    "test:browser": "playwright test"
+    "test:browser": "node scripts/validate_workbench.mjs"
   },
   "dependencies": {
     "react": "^19.1.0",

@@ -5,6 +5,10 @@ export interface LeadResult extends Omit<SampleResult,'moves'> {
  moves:{card:Card;expected:number|null;success:number;interval:[number,number]}[];
 }
 export interface LeadBatch {count:number;moves:{card:Card;sum:number;success:number}[]}
+export function rankLeads(moves:LeadResult["moves"], mode:LeadMode, objective:string) {
+  return [...moves].sort((a,b)=>(mode==='exact'&&objective==='tricks'?(a.expected!-b.expected!):b.success-a.success)|| (mode==='exact'?(a.expected!-b.expected!):0)||a.card.localeCompare(b.card));
+}
+
 export function mergeLeadBatches(batches:LeadBatch[],attempts:number,seed:number,mode:LeadMode,objective:string):LeadResult{
  const stats=new Map<Card,{sum:number;success:number}>();let n=0;
  for(const batch of batches){n+=batch.count;for(const m of batch.moves){const s=stats.get(m.card)??{sum:0,success:0};s.sum+=m.sum;s.success+=m.success;stats.set(m.card,s);}}
@@ -13,8 +17,7 @@ export function mergeLeadBatches(batches:LeadBatch[],attempts:number,seed:number
   const success=s.success/n,z=1.96,denom=1+z*z/n,center=(success+z*z/(2*n))/denom,half=z*Math.sqrt(success*(1-success)/n+z*z/(4*n*n))/denom;
   return {card,expected:mode==='exact'?s.sum/n:null,success,interval:[Math.max(0,center-half),Math.min(1,center+half)] as [number,number]};
  });
- moves.sort((a,b)=>(mode==='exact'&&objective==='tricks'?(a.expected!-b.expected!):b.success-a.success)|| (mode==='exact'?(a.expected!-b.expected!):0)||a.card.localeCompare(b.card));
- return {samples:n,attempts,seed,mode,workers:0,samplingMs:0,solveMs:0,moves};
+ return {samples:n,attempts,seed,mode,workers:0,samplingMs:0,solveMs:0,moves:rankLeads(moves,mode,objective)};
 }
 const active=new Set<(message:string)=>void>();
 export function cancelLeadPool(message:string){for(const cancel of [...active])cancel(message);}

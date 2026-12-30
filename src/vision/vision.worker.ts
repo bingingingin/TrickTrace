@@ -1,211 +1,32 @@
-import { createWorker, PSM } from "tesseract.js";
-import * as ort from "onnxruntime-web/wasm";
+import { readAuction } from "./auction";
+import { deriveContract } from "../core/auction";
+import { readDiagram } from "./diagram";
+import { recoverCorners } from "./corners";
+import { PSM } from "tesseract.js";
+import { classify, classifyStack } from "./glyphs";
+import { components, colourRegions, inverseVector, tensorOf, type Component } from "./pixels";
+import { textReader } from "./runtime";
+import { readVulnerability, selectTrick } from "./evidence";
 import { SEATS, SUITS, type Card, type Seat, type Suit } from "../core/types";
 import { boardFromHands, sortCards } from "../core/cards";
 import type { Candidate, Recognition } from "./recognize";
-interface Component {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  pixels: number[];
-  label?: string;
-  confidence?: number;
-  rotation?: number;
-  angle?: number;
-  scores?: number[];
-  altScores?: number[];
-  symmetry?: number;
-  profile?: number[];
+type Region = ReturnType<typeof colourRegions>[number];
+function groupedContract(regions: Region[], w: number, h: number) {
+  const tiles = regions.filter(b => b.y > h * 0.25 && b.y < h * 0.75 &&
+    b.area > w * w * 0.00015 && Math.min(b.w,b.h) > w * 0.012 && Math.max(b.w,b.h) < w * 0.12).sort((a,b) => b.area - a.area);
+  for (const a of tiles) {
+    const group = tiles.filter(b => Math.abs(a.x - b.x) < w * 0.08 && Math.abs(a.y - b.y) < w * 0.08);
+    if (group.length < 2) continue;
+    const x = Math.min(...group.map(b => b.x)), y = Math.min(...group.map(b => b.y));
+    const width = Math.max(...group.map(b => b.x+b.w)) - x;
+    const height = Math.max(...group.map(b => b.y+b.h)) - y;
+    if (Math.max(width,height) > w * 0.06 && Math.min(width,height) > w * 0.025)
+      return {x, y, w:width, h:height, area:group.reduce((n,b) => n+b.area, 0)};
+  }
 }
 
-function components(data: ImageData): Component[] {
-  const { width: w, height: h } = data;
-  const a = data.data,
-    mask = new Uint8Array(w * h),
-    seen = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    const r = a[i * 4],
-      g = a[i * 4 + 1],
-      b = a[i * 4 + 2];
-    mask[i] =
-      r + g + b < 420 || (r > 100 && r > g * 1.45 && r > b * 1.35) ? 1 : 0;
-  }
-  const result: Component[] = [];
-  const queue = new Int32Array(w * h);
-  for (let y = 1; y < h - 1; y++)
-    for (let x = 1; x < w - 1; x++) {
-      const pos = y * w + x;
-      if (!mask[pos] || seen[pos]) continue;
-      let head = 0,
-        tail = 1;
-      queue[0] = pos;
-      seen[pos] = 1;
-      let minX = x,
-        maxX = x,
-        minY = y,
-        maxY = y;
-      while (head < tail) {
-        const p = queue[head++],
-          px = p % w,
-          py = Math.floor(p / w);
-        minX = Math.min(minX, px);
-        maxX = Math.max(maxX, px);
-        minY = Math.min(minY, py);
-        maxY = Math.max(maxY, py);
-        for (const d of [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1]) {
-          const n = p + d;
-          if (
-            n >= 0 &&
-            n < w * h &&
-            !seen[n] &&
-            mask[n] &&
-            Math.abs((n % w) - px) <= 1
-          ) {
-            seen[n] = 1;
-            queue[tail++] = n;
-          }
-        }
-      }
-      const cw = maxX - minX + 1,
-        ch = maxY - minY + 1;
-      if (
-        tail >= 12 &&
-        cw >= 3 &&
-        ch >= 3 &&
-        cw <= w * 0.075 &&
-        ch <= w * 0.075 &&
-        cw * ch < 6000
-      )
-        result.push({
-          x: minX,
-          y: minY,
-          w: cw,
-          h: ch,
-          pixels: Array.from(queue.subarray(0, tail)),
-        });
-    }
-  return result;
-}
-function tensorOf(c: Component, w: number, rot = 0) {
-  const source = new OffscreenCanvas(c.w, c.h),
-    sc = source.getContext("2d")!,
-    mask = new Uint8ClampedArray(c.w * c.h * 4);
-  for (const p of c.pixels) {
-    const i = (Math.floor(p / w) - c.y) * c.w + (p % w) - c.x;
-    mask[i * 4] = mask[i * 4 + 1] = mask[i * 4 + 2] = mask[i * 4 + 3] = 255;
-  }
-  sc.putImageData(new ImageData(mask, c.w, c.h), 0, 0);
-  const size = Math.ceil(Math.hypot(c.w, c.h)) + 4,
-    tmp = new OffscreenCanvas(size, size),
-    tc = tmp.getContext("2d")!;
-  tc.translate(size / 2, size / 2);
-  tc.rotate((rot * Math.PI) / 180);
-  tc.drawImage(source, -c.w / 2, -c.h / 2);
-  const a = tc.getImageData(0, 0, size, size).data;
-  let l = size,
-    t = size,
-    r = 0,
-    b = 0;
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++)
-      if (a[(y * size + x) * 4 + 3] > 64) {
-        l = Math.min(l, x);
-        t = Math.min(t, y);
-        r = Math.max(r, x);
-        b = Math.max(b, y);
-      }
-  const cw = r - l + 1,
-    ch = b - t + 1,
-    scale = 26 / Math.max(cw, ch),
-    dw = Math.max(1, Math.floor(cw * scale)),
-    dh = Math.max(1, Math.floor(ch * scale)),
-    target = new OffscreenCanvas(32, 32),
-    ctx = target.getContext("2d")!;
-  ctx.fillStyle = "black";
-  ctx.fillRect(0, 0, 32, 32);
-  ctx.drawImage(
-    tmp,
-    l,
-    t,
-    cw,
-    ch,
-    Math.floor((32 - dw) / 2),
-    Math.floor((32 - dh) / 2),
-    dw,
-    dh,
-  );
-  const image = ctx.getImageData(0, 0, 32, 32);
-  return Float32Array.from({ length: 1024 }, (_, i) => image.data[i * 4] / 255);
-}
-
-function inverseVector(x: number, y: number, rot: number): [number, number] {
-  const a = (rot * Math.PI) / 180;
-  return [
-    x * Math.cos(a) + y * Math.sin(a),
-    -x * Math.sin(a) + y * Math.cos(a),
-  ];
-}
-function colourRegions(
-  data: ImageData,
-  match: (r: number, g: number, b: number) => boolean,
-) {
-  const { width: w, height: h } = data,
-    mask = new Uint8Array(w * h),
-    seen = new Uint8Array(w * h),
-    queue = new Int32Array(w * h),
-    boxes: { x: number; y: number; w: number; h: number; area: number }[] = [];
-  for (let i = 0; i < w * h; i++)
-    mask[i] = match(data.data[i * 4], data.data[i * 4 + 1], data.data[i * 4 + 2])
-      ? 1
-      : 0;
-  for (let y = 1; y < h - 1; y += 2)
-    for (let x = 1; x < w - 1; x += 2) {
-      const start = y * w + x;
-      if (!mask[start] || seen[start]) continue;
-      let head = 0,
-        tail = 1,
-        minX = x,
-        maxX = x,
-        minY = y,
-        maxY = y;
-      queue[0] = start;
-      seen[start] = 1;
-      while (head < tail) {
-        const p = queue[head++],
-          px = p % w,
-          py = Math.floor(p / w);
-        minX = Math.min(minX, px);
-        maxX = Math.max(maxX, px);
-        minY = Math.min(minY, py);
-        maxY = Math.max(maxY, py);
-        for (const d of [-w, -1, 1, w]) {
-          const n = p + d;
-          if (
-            n >= 0 &&
-            n < w * h &&
-            !seen[n] &&
-            mask[n] &&
-            Math.abs((n % w) - px) <= 1
-          ) {
-            seen[n] = 1;
-            queue[tail++] = n;
-          }
-        }
-      }
-      if (tail > 80)
-        boxes.push({
-          x: minX,
-          y: minY,
-          w: maxX - minX + 1,
-          h: maxY - minY + 1,
-          area: tail,
-        });
-    }
-  return boxes;
-}
 async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
-  const scale = Math.min(2.5, 1280 / bitmap.width),
+  const scale = Math.min(2.5, 1280 / bitmap.width, 4096 / bitmap.height),
     w = Math.round(bitmap.width * scale),
     h = Math.round(bitmap.height * scale),
     canvas = new OffscreenCanvas(w, h),
@@ -222,6 +43,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
     }).filter(Boolean).length > 15;
   self.postMessage({ progress: 15 });
   const comps = components(data);
+  if (!comps.length || comps.length > 12000) throw Error("未找到清晰的牌张区域，请裁剪后重试");
   const redFraction = (c: Component) =>
     c.pixels.filter((p) => data.data[p * 4] > data.data[p * 4 + 1] + 45 && data.data[p * 4] > data.data[p * 4 + 2] + 35).length / c.pixels.length;
   // Only use conventional suit colours when the diagram actually contains red
@@ -247,145 +69,30 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
         Math.PI
       : rot;
 
-  ort.env.wasm.numThreads = 1;
-  const runtimeURL = URL.createObjectURL(
-    new Blob(
-      [await (await fetch("/models/ort-wasm-simd-threaded.mjs")).text()],
-      { type: "text/javascript" },
-    ),
-  );
-  ort.env.wasm.wasmPaths = {
-    mjs: runtimeURL,
-    wasm: new URL("/models/ort-wasm-simd-threaded.wasm", self.location.origin)
-      .href,
-  };
-  const lowResolutionFlat = scale > 1 && !fan && !white;
-  const modelBase = lowResolutionFlat ? "glyphs-lowres" : "glyphs";
-  const { labels } = (await (
-    await fetch(`/models/${modelBase}.json`)
-  ).json()) as {
-    labels: string[];
-  };
-  const session = await ort.InferenceSession.create(
-    `/models/${modelBase}.onnx`,
-    { executionProviders: ["wasm"] },
-  );
-  const all: Component[] = [];
-  for (const rot of white ? [0] : [0, 90, 180, 270]) {
-    const input = new Float32Array(comps.length * 1024);
-    comps.forEach((c, i) => input.set(tensorOf(c, w, angle(c, rot)), i * 1024));
-    const output = await session.run({
-      image: new ort.Tensor("float32", input, [comps.length, 1, 32, 32]),
-    });
-    const logits = output.logits.data as Float32Array;
-    if (logits.length !== comps.length * labels.length)
-      throw Error("识牌模型和标签版本不一致");
-    comps.forEach((c, i) => {
-      const row = Array.from(
-          logits.slice(i * labels.length, (i + 1) * labels.length),
-        ),
-        max = Math.max(...row),
-        exps = row.map((v) => Math.exp(v - max)),
-        sum = exps.reduce((a, b) => a + b, 0),
-        index = row.indexOf(max);
-      let label = labels[index];
-      if (colouredDiagram && SUITS.includes(label as Suit)) {
-        const allowed = redFraction(c) > 0.5 ? ["H", "D"] : ["S", "C"];
-        label = allowed.reduce((a, b) => row[labels.indexOf(a)] >= row[labels.indexOf(b)] ? a : b);
-      }
-      // The model input already contains this exact normalized glyph.
-      const normalized = input.subarray(i * 1024, (i + 1) * 1024);
-      let difference = 0,
-        ink = 0;
-      const profile = Array(8).fill(0) as number[];
-      for (let y = 0; y < 32; y++)
-        for (let x = 0; x < 16; x++) {
-          const a = normalized[y * 32 + x],
-            b = normalized[y * 32 + 31 - x];
-          difference += Math.abs(a - b);
-          ink += a + b;
-          profile[Math.floor(y / 8) * 2] += a;
-          profile[Math.floor(y / 8) * 2 + 1] += b;
-        }
-      all.push({
-        ...c,
-        label,
-        confidence: 1 / sum,
-        scores: exps.map((x) => x / sum),
-        rotation: rot,
-        angle: angle(c, rot),
-        symmetry: ink ? 1 - difference / ink : 0,
-        profile: profile.map((x) => (ink ? x / ink : 0)),
-      });
-    });
-    self.postMessage({ progress: 25 + rot / 6 });
-  }
-  if (white) {
-    // Kerning can connect QJ/KJ into one component. Try a small, batched set
-    // of vertical cuts only on ambiguous wide glyphs, requiring both halves
-    // to independently match the existing model with high confidence.
-    const splits: { original: Component; left: Component; right: Component }[] = [];
-    for (const c of all.filter(c => c.confidence! < 0.9 && c.w > c.h * 0.9 && c.w < c.h * 1.8)) {
-      const ink = new Set(c.pixels);
-      for (const fraction of [0.55, 0.6, 0.65, 0.7, 0.75, 0.8]) {
-        const cut = c.x + Math.round(c.w * fraction);
-        // Touching letters have a localized thin join. Cutting through Q's
-        // bowl crosses both its top and bottom, and must never split that Q.
-        const bridge = c.pixels.filter(p => p % w === cut - 1 &&
-          [1 - w, 1, 1 + w].some(d => ink.has(p + d))).map(p => Math.floor(p / w));
-        if (!bridge.length || bridge.length > c.h * 0.14 ||
-          Math.max(...bridge) - Math.min(...bridge) > c.h * 0.25) continue;
-        const halves = [c.pixels.filter(p => p % w < cut), c.pixels.filter(p => p % w >= cut)];
-        const parts = halves.map(pixels => {
-          if (pixels.length < 12) return null;
-          const xs = pixels.map(p => p % w), ys = pixels.map(p => Math.floor(p / w));
-          const x = Math.min(...xs), y = Math.min(...ys);
-          return { x, y, w: Math.max(...xs) - x + 1, h: Math.max(...ys) - y + 1, pixels, rotation: 0, angle: 0 } as Component;
-        });
-        if (parts.every(p => p && p.w >= 3 && p.h >= c.h * 0.75))
-          splits.push({ original: c, left: parts[0]!, right: parts[1]! });
-      }
-    }
-    if (splits.length) {
-      const parts = splits.flatMap(s => [s.left, s.right]);
-      const input = new Float32Array(parts.length * 1024);
-      parts.forEach((c, i) => input.set(tensorOf(c, w), i * 1024));
-      const output = await session.run({ image: new ort.Tensor("float32", input, [parts.length, 1, 32, 32]) });
-      const logits = output.logits.data as Float32Array;
-      parts.forEach((c, i) => {
-        const row = Array.from(logits.subarray(i * labels.length, (i + 1) * labels.length));
-        const max = Math.max(...row);
-        c.label = labels[row.indexOf(max)];
-        c.confidence = 1 / row.reduce((sum, v) => sum + Math.exp(v - max), 0);
-      });
-      const accepted = new Set<Component>();
-      for (const split of splits.sort((a, b) => Math.min(b.left.confidence!, b.right.confidence!) - Math.min(a.left.confidence!, a.right.confidence!))) {
-        if (accepted.has(split.original) || !/^[QK]$/.test(split.left.label!) || split.right.label !== "J" ||
-          split.left.confidence! < 0.98 || split.right.confidence! < 0.98) continue;
-        accepted.add(split.original);
-        all.splice(all.indexOf(split.original), 1, split.left, split.right);
-      }
-    }
-  }
-  const ocr = await createWorker("eng", 1, {
-    workerPath: "/ocr/worker.min.js",
-    corePath: "/ocr",
-    langPath: "/ocr",
-    workerBlobURL: false,
-  });
-  await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-  const sceneRead = await ocr.recognize(
-    await canvas.convertToBlob(),
-    {},
-    { text: true, blocks: true },
-  );
-  const sceneText = sceneRead.data.text;
+  // Scene text and the glyph CNN use independent engines. Do not send an
+  // empty margin through Tesseract on plain hand diagrams.
+  const scene = { comps, w, h, fan, white, scale, colouredDiagram, redFraction, angle };
+  const [{ all, labels, sideways }, { ocr, sceneText, grid }] = await Promise.all([
+    classify(scene),
+    (async () => {
+      const ocr = await textReader();
+      const grid = !white && !fan ? await readAuction(data, ocr) : undefined;
+      if (grid?.dealer && grid.vulnerability) return {ocr, sceneText:"", grid};
+      await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, tessedit_char_whitelist: "" });
+      const onlyDiagram = white && comps.every(c =>
+        c.y > h * 0.11 && c.y < h * 0.48 &&
+        ((c.y > h * 0.235 && c.y < h * 0.355) || c.x > w * 0.29 && c.x < w * 0.65));
+      const sceneText = onlyDiagram ? "" : (await ocr.recognize(await canvas.convertToBlob())).data.text;
+      return {ocr, sceneText, grid};
+    })(),
+  ]);
   let contractRead = "";
   const contractAttempts: {rotation: number; text: string; confidence: number}[] = [];
-  const purple = colourRegions(
+  const regions = colourRegions(
     data,
     (r, g, b) => b > 85 && r > 65 && b > g * 1.2 && r > g * 1.03,
-  )
+  );
+  const framed = regions
     .filter(
       (b) =>
         b.y > h * 0.25 &&
@@ -396,13 +103,14 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
         b.h < w * 0.2,
     )
     .sort((a, b) => b.area - a.area)[0];
-  if (purple) {
+  const purple = framed ?? (fan ? groupedContract(regions, w, h) : undefined);
+  if (purple && fan) {
     await ocr.setParameters({
       tessedit_pageseg_mode: PSM.SINGLE_WORD,
       tessedit_char_whitelist: "1234567NTSHDC",
     });
     for (const rotation of [0, 90, 270]) {
-      const pad = 8,
+      const pad = framed ? 8 : 4,
         left = Math.max(0, purple.x - pad),
         top = Math.max(0, purple.y - pad),
         width = Math.min(w - left, purple.w + pad * 2),
@@ -429,6 +137,13 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
       tc.drawImage(source, 0, 0);
       let read = await ocr.recognize(await tile.convertToBlob());
       let token = read.data.text.toUpperCase().replace(/[^1-7NTSHDC]/g, "");
+      if (!framed && !/^[1-7](?:NT|[SHDC])$/.test(token)) {
+        await ocr.setParameters({tessedit_pageseg_mode: PSM.SINGLE_LINE});
+        const line = await ocr.recognize(await tile.convertToBlob());
+        await ocr.setParameters({tessedit_pageseg_mode: PSM.SINGLE_WORD});
+        const value = line.data.text.toUpperCase().replace(/[^1-7NTSHDC]/g, "");
+        if (/^[1-7](?:NT|[SHDC])$/.test(value)) { read = line; token = value; }
+      }
       if (!/^[1-7](?:NT|[SHDC])$/.test(token)) {
         // Suppress the pale widget border and background before retrying the
         // small rotated contract text. Never turn a bare level into NT.
@@ -460,7 +175,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
       }
     }
   }
-  const stackReads: { suit: Suit; text: string; confidence: number; band: [number, number] }[] = [];
+  const stackReads: { suit: Suit; band: [number, number] }[] = [];
   const stackCards: Candidate[] = [];
   const stackDiagnostics: unknown[] = [];
   if (white) {
@@ -505,53 +220,9 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
     }
     const rows = bands.filter((b) => b.at(-1)! - b[0] > h * 0.05);
     if (rows.length === 4) {
-      const alternate = await ort.InferenceSession.create(
-        "/models/glyphs-lowres.onnx",
-        { executionProviders: ["wasm"] },
-      );
-      const altInput = new Float32Array(comps.length * 1024);
-      comps.forEach((c, i) => altInput.set(tensorOf(c, w, 90), i * 1024));
-      const altOutput = await alternate.run({
-          image: new ort.Tensor("float32", altInput, [comps.length, 1, 32, 32]),
-        }),
-        altLogits = altOutput.logits.data as Float32Array;
-      for (let i = 0; i < comps.length; i++) {
-        const row = Array.from(
-            altLogits.slice(i * labels.length, (i + 1) * labels.length),
-          ),
-          max = Math.max(...row),
-          exps = row.map((v) => Math.exp(v - max)),
-          sum = exps.reduce((a, b) => a + b, 0);
-        all[comps.length + i].altScores = exps.map((x) => x / sum);
-      }
-      await ocr.setParameters({
-        tessedit_pageseg_mode: PSM.SINGLE_LINE,
-        tessedit_char_whitelist: "23456789TJQKA10",
-      });
+      if (sideways) await classifyStack(sideways, labels);
       for (let i = 0; i < 4; i++) {
-        const top = Math.max(0, rows[i][0] - 8),
-          height = Math.min(Math.round(h * 0.035), rows[i].at(-1)! - top),
-          left = Math.floor(w * 0.55),
-          width = w - left,
-          strip = new OffscreenCanvas(width * 2, height * 2);
-        strip.getContext("2d")!.drawImage(
-          canvas,
-          left,
-          top,
-          width,
-          height,
-          0,
-          0,
-          width * 2,
-          height * 2,
-        );
-        const read = await ocr.recognize(await strip.convertToBlob());
-        stackReads.push({
-          suit: (["S", "H", "C", "D"] as Suit[])[i],
-          text: read.data.text,
-          confidence: read.data.confidence,
-          band: [rows[i][0], rows[i].at(-1)!],
-        });
+        stackReads.push({ suit: (["S", "H", "C", "D"] as Suit[])[i], band: [rows[i][0], rows[i].at(-1)!] });
         const suit = (["S", "H", "C", "D"] as Suit[])[i],
           raw = all
             .filter(
@@ -662,7 +333,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
           states = [...keyed.values()];
         }
         const best = states.sort((a, b) => b.score - a.score)[0];
-        stackDiagnostics.push({
+        if (debug) stackDiagnostics.push({
           suit,
           groups: groups.map((group, groupIndex) =>
             group.map((c) => ({
@@ -687,7 +358,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
             box: [card.c.x / w, card.c.y / h, card.c.w / w, card.c.h / h],
           });
       }
-      await alternate.release();
+
     }
   }
   if (!white) {
@@ -741,7 +412,8 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
         fan &&
         c.label === "4" &&
         c.profile &&
-        c.profile[6] > c.profile[2] * 1.5
+        (c.profile[6] > c.profile[2] * 1.5 ||
+          (c.profile[6] > c.profile[2] && (c.scores?.[labels.indexOf("A")] ?? 0) > 0.65))
       ) {
         c.label = "A";
         c.confidence = Math.max(c.confidence!, 0.9);
@@ -818,7 +490,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
         i++;
       rows.push(current);
     }
-    if (rows.length === 4) {
+    if (rows.length === 4 && stackCards.length < 8) {
       for (const row of rows) {
         const center = row.reduce((n, c) => n + c.y + c.h / 2, 0) / row.length,
           red = row.some((c) => redFraction(c) > 0.5),
@@ -891,7 +563,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
       if (
         anchor.rotation !== 0 ||
         !SUITS.includes(anchor.label as Suit) ||
-        anchor.confidence! < 0.9 ||
+        anchor.confidence! < 0.75 ||
         anchor.y > h * 0.17 ||
         Math.max(anchor.w, anchor.h) > h * 0.022
       )
@@ -910,7 +582,8 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
             c.h < anchor.h * 1.7,
         )
         .sort((a, b) => b.y - a.y);
-      if (column.length < 2) continue;
+      if (column.length < 2 || (anchor.confidence! < 0.9 &&
+        column.filter(c => c.confidence! >= 0.9).length < 3)) continue;
       let prev = anchor.y;
       for (const c of column) {
         if (prev - c.y > c.h * 1.8) break;
@@ -948,187 +621,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
       tessedit_pageseg_mode: PSM.SINGLE_LINE,
       tessedit_char_whitelist: "23456789TJQKA10",
     });
-    // Text hand diagrams: use symbol-row anchors; rows can contain multi-digit tens.
-    const symbols = all.filter(
-      (c) => SUITS.includes(c.label as Suit) && c.confidence! > 0.65,
-    );
-    // Some fonts detach the spade stem, so neither fragment resembles a
-    // complete spade. Confirm its row from the aligned H/D/C symbol column;
-    // the rank text is still read from the actual image below.
-    for (const heart of [...symbols].filter((c) => c.label === "H")) {
-      const diamond = symbols.find((c) => c.label === "D" &&
-        Math.abs(c.x - heart.x) < w * 0.015 &&
-        c.y > heart.y + heart.h && c.y < heart.y + h * 0.05);
-      if (!diamond) continue;
-      const step = diamond.y - heart.y;
-      const club = symbols.find((c) => c.label === "C" &&
-        Math.abs(c.x - heart.x) < w * 0.015 &&
-        Math.abs(c.y - diamond.y - step) < step * 0.22);
-      if (!club) continue;
-      const expectedY = heart.y - step;
-      if (symbols.some((c) => c.label === "S" &&
-        Math.abs(c.x - heart.x) < w * 0.015 && Math.abs(c.y - expectedY) < step * 0.25)) continue;
-      const fragment = all.filter((c) =>
-        Math.abs(c.x - heart.x) < w * 0.01 &&
-        Math.abs(c.y - expectedY) < step * 0.2 &&
-        c.w > heart.w * 0.55 && c.h > heart.h * 0.4 &&
-        redFraction(c) < 0.2).sort((a, b) => b.h - a.h)[0];
-      if (fragment) symbols.push({...fragment, label: "S", confidence: 0.85});
-    }
-    for (const anchor of symbols) {
-      const s = zone(anchor.x, anchor.y);
-      if (!s) continue;
-      const glyphs = comps.filter(
-        (c) =>
-          c.x > anchor.x + anchor.w &&
-          c.x < anchor.x + w * 0.33 &&
-          Math.abs(c.y + c.h / 2 - anchor.y - anchor.h / 2) < anchor.h * 1.1 &&
-          c.h > anchor.h * 0.4 &&
-          c.h < anchor.h * 2.2,
-      );
-      const left = Math.floor(anchor.x + anchor.w * 1.05),
-        top = Math.max(0, Math.min(...glyphs.map((c) => c.y), anchor.y) - 4),
-        width = Math.min(Math.round(w * 0.32), w - left),
-        bottom =
-          Math.max(...glyphs.map((c) => c.y + c.h), anchor.y + anchor.h) + 4,
-        height = bottom - top,
-        strip = new OffscreenCanvas(width * 2, height * 2);
-      strip
-        .getContext("2d")!
-        .drawImage(
-          canvas,
-          left,
-          top,
-          width,
-          height,
-          0,
-          0,
-          width * 2,
-          height * 2,
-        );
-      let read = await ocr.recognize(
-        await strip.convertToBlob(),
-        {},
-        { text: true, blocks: true },
-      );
-      if (read.data.confidence < 65 || !/^[2-9TJQKA]{1,13}$/.test(read.data.text.replace(/\s+/g, "").replace(/10/g, "T"))) {
-        await ocr.setParameters({tessedit_pageseg_mode: PSM.RAW_LINE});
-        const alternative = await ocr.recognize(await strip.convertToBlob(), {}, {text: true, blocks: true});
-        if (alternative.data.confidence > read.data.confidence && /^[2-9TJQKA]{1,13}$/.test(alternative.data.text.replace(/\s+/g, "").replace(/10/g, "T"))) read = alternative;
-        await ocr.setParameters({tessedit_pageseg_mode: PSM.SINGLE_LINE});
-      }
-      const text = read.data.text.replace(/\s+/g, "").replace(/10/g, "T");
-      const symbols =
-        read.data.blocks?.flatMap((b) =>
-          b.paragraphs.flatMap((p) =>
-            p.lines.flatMap((l) => l.words.flatMap((w) => w.symbols)),
-          ),
-        ) ?? [];
-      if (
-        read.data.confidence >= 65 &&
-        /^[2-9TJQKA]{1,13}$/.test(text) &&
-        symbols.length
-      ) {
-        for (let i = 0; i < symbols.length; i++) {
-          const c = symbols[i];
-          let label = c.text;
-          let right = c.bbox.x1;
-          if (label === "1" && symbols[i + 1]?.text === "0") {
-            label = "T";
-            right = symbols[++i].bbox.x1;
-          }
-          if (!/^[2-9TJQKA]$/.test(label)) continue;
-          const candidate: Candidate = {
-            seat: s,
-            card: `${anchor.label}${label}` as Card,
-            confidence: Math.min(
-              anchor.confidence!,
-              read.data.confidence / 100,
-            ),
-            box: [
-              (left + c.bbox.x0 / 2) / w,
-              (top + c.bbox.y0 / 2) / h,
-              (right - c.bbox.x0) / 2 / w,
-              (c.bbox.y1 - c.bbox.y0) / 2 / h,
-            ],
-          };
-          recognizedTextRows.set(candidate, anchor);
-          candidates.push(candidate);
-        }
-        // Reconcile an OCR symbol with the visible components it covers.
-        // This also handles 8 misread as 3 and a merged "87" read as "7".
-        for (const token of candidates.filter(c => recognizedTextRows.get(c) === anchor)) {
-          const [tx, ty, tw, th] = [token.box[0] * w, token.box[1] * h, token.box[2] * w, token.box[3] * h];
-          const glyphs = all.filter(c => /^(?:[2-9TJQKA]|10)$/.test(c.label!) && c.confidence! >= 0.98 &&
-            c.x + c.w / 2 >= tx && c.x + c.w / 2 <= tx + tw &&
-            Math.abs(c.y - ty) <= c.h * 0.3 && c.h >= th * 0.65 && c.h <= th * 1.3)
-            .sort((a, b) => a.x - b.x || b.w - a.w);
-          if (!glyphs.length || Math.abs(glyphs[0].x - tx) > th * 0.25 ||
-            Math.abs(glyphs.at(-1)!.x + glyphs.at(-1)!.w - tx - tw) > th * 0.25 ||
-            glyphs.some((g, i) => i > 0 && (g.x < glyphs[i - 1].x + glyphs[i - 1].w - 1 ||
-              g.x - glyphs[i - 1].x - glyphs[i - 1].w > th * 0.7))) continue;
-          if (glyphs.length === 1 && token.card.slice(1) === glyphs[0].label) continue;
-          candidates.splice(candidates.indexOf(token), 1);
-          recognizedTextRows.delete(token);
-          for (const g of glyphs) {
-            const recovered: Candidate = { seat: s, card: `${anchor.label}${g.label === "10" ? "T" : g.label}` as Card,
-              confidence: Math.min(anchor.confidence!, g.confidence!), box: [g.x / w, g.y / h, g.w / w, g.h / h] };
-            recognizedTextRows.set(recovered, anchor);
-            candidates.push(recovered);
-          }
-        }
-        // A narrow J next to Q can be swallowed by a single OCR symbol even
-        // though the connected-component model sees two separate glyphs.
-        // Recover only from two confident, aligned image components inside
-        // that symbol's box; never infer a J from the missing-card inventory.
-        const rowCandidates = candidates.filter(c => recognizedTextRows.get(c) === anchor);
-        if (!rowCandidates.some(c => c.card === `${anchor.label}J`)) {
-          for (const j of all.filter(c => c.label === "J" && c.confidence! >= 0.98 &&
-            c.x > left && c.x + c.w <= left + width &&
-            c.y >= top && c.y + c.h <= bottom && c.h > anchor.h * 0.55)) {
-            const merged = rowCandidates.find(c => c.card.endsWith("Q") &&
-              c.box[0] * w < j.x && (c.box[0] + c.box[2]) * w >= j.x + j.w * 0.5);
-            if (!merged) continue;
-            const q = all.find(c => c.label === "Q" && c.confidence! >= 0.98 &&
-              c.x < j.x && c.x + c.w <= j.x + 1 && j.x - c.x - c.w < j.h * 0.35 &&
-              Math.abs(c.y - j.y) < j.h * 0.2 &&
-              Math.abs(c.x - merged.box[0] * w) < j.h * 0.2);
-            if (!q) continue;
-            const recovered: Candidate = {
-              seat: s, card: `${anchor.label}J` as Card,
-              confidence: Math.min(anchor.confidence!, j.confidence!, q.confidence!),
-              box: [j.x / w, j.y / h, j.w / w, j.h / h],
-            };
-            recognizedTextRows.set(recovered, anchor);
-            candidates.push(recovered);
-            break;
-          }
-        }
-        continue;
-      }
-      const row = all
-        .filter(
-          (c) =>
-            /^(?:[2-9TJQKA]|10)$/.test(c.label!) &&
-            c.confidence! > 0.55 &&
-            c.x > anchor.x + anchor.w * 0.8 &&
-            c.x < anchor.x + w * 0.31 &&
-            Math.abs(c.y + c.h / 2 - anchor.y - anchor.h / 2) <
-              anchor.h * 1.1 &&
-            c.h > anchor.h * 0.55 &&
-            c.h < anchor.h * 2.2,
-        )
-        .sort((a, b) => a.x - b.x);
-      for (const c of row.sort((a, b) => a.x - b.x || b.w - a.w)) {
-        const rank = c.label === "10" ? "T" : c.label!;
-        candidates.push({
-          seat: s,
-          card: `${anchor.label}${rank}` as Card,
-          confidence: Math.min(c.confidence!, anchor.confidence!),
-          box: [c.x / w, c.y / h, c.w / w, c.h / h],
-        });
-      }
-    }
+    candidates.push(...await readDiagram({ all, comps, canvas, ocr, redFraction, zone, recognizedTextRows }));
   } else {
     for (const r of all) {
       if (!/^(?:[2-9TJQKA]|10)$/.test(r.label!) || r.confidence! < 0.5)
@@ -1242,6 +735,10 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
         if (candidates[i].seat === seat && !row.includes(candidates[i]))
           candidates.splice(i, 1);
 
+      if (row.length < 13) {
+        const recovered = await recoverCorners(data, seat, row, axis, gap, size, along, redFraction);
+        candidates.push(...recovered);
+      }
       const ordered = () =>
         candidates
           .filter((c) => c.seat === seat)
@@ -1344,7 +841,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
         )
         .sort((a, b) => a.y - b.y)
     : [];
-  const tableCards: Candidate[] = [];
+  const options: Candidate[][] = [];
   const rotationSeat: Record<number, Seat> = {0: "N", 90: "E", 180: "S", 270: "W"};
   for (const box of tableCardRegions) {
     const interpretations: Candidate[] = [];
@@ -1396,31 +893,30 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
         box: [box.x / w, box.y / h, box.w / w, box.h / h],
       });
     }
-    const best = interpretations.sort((a, b) => b.confidence - a.confidence)[0];
-    if (best && !tableCards.some((c) => c.seat === best.seat)) tableCards.push(best);
+    if (interpretations.length) options.push(interpretations);
   }
+  const tableCards = selectTrick(options);
   const board = boardFromHands(["?", "?", "?", "?"], "图片识牌 · 待核对");
   for (const s of SEATS) {
     const cards = selected.filter((c) => c.seat === s).map((c) => c.card);
     board.position.hands[s] = cards.length ? sortCards(cards) : null;
   }
-  const dealer =
+  const dealer = grid?.dealer ??
     sceneText.match(/D(?:EA)?[IL1]R?(?:ER)?\s*[:;]?\s*([NESW])/i)?.[1] ??
     sceneText.match(/Dealer\s*[:;]?\s*([NESW])/i)?.[1];
   if (dealer) board.dealer = dealer.toUpperCase() as Seat;
   const compactScene = sceneText.replace(/\s+/g, " "),
-    vulnerability =
-      compactScene.match(/Vul\s*[:;]?\s*(None|N\s*[-]?\s*S|E\s*[-]?\s*W|All)/i)?.[1] ??
-      compactScene.match(/(None|N\s*[-]?\s*S|E\s*[-]?\s*W|All)\s+Vul/i)?.[1];
-  if (vulnerability) {
-    const v = vulnerability.replace(/\s|-/g, "").toUpperCase();
-    board.vulnerability =
-      v === "NS" ? "NS" : v === "EW" ? "EW" : v === "ALL" ? "All" : "None";
-  }
+    vulnerability = grid?.vulnerability ?? readVulnerability(sceneText);
+  if (vulnerability) board.vulnerability = vulnerability;
   const boardNumber = white
     ? compactScene.match(/\b(\d{1,2})\s*\/\s*(?:12|16)\b/)?.[1]
     : undefined;
   if (boardNumber) board.number = Number(boardNumber);
+  const auction = flatFourHands && dealer ? grid : undefined;
+  if (auction) {
+    board.auction = auction.calls;
+    deriveContract(board);
+  }
   const tileContract = contractAttempts
       .map((attempt) => attempt.text.toUpperCase().replace(/[^1-7NTSHDC]/g, ""))
       .map((token) =>
@@ -1430,7 +926,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
     recoveredContract =
       contractRead ||
       tileContract ||
-      (!purple
+      (!purple && !flatFourHands
         ? compactScene.match(/\b([1-7])\s*(NT|[SHDC])\b/i)?.slice(1).join("")
         : "") ||
       "";
@@ -1470,23 +966,21 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
   const warnings: string[] = [];
   if (!flatFourHands && !topDummyRotated)
     warnings.push("未能验证全部画面方位，请核对 N/S/W/E");
-  if (!recoveredContract) warnings.push("未识别定约，请确认后分析");
-  else if (!contractRead && tileContract) warnings.push("定约字样不清，当前为候选定约，请核对 NT 与阶数");
+  if (!recoveredContract && !auction) warnings.push("未识别定约，请确认后分析");
+  else if ((!contractRead && tileContract) || (fan && purple && (!framed || contractAttempts.at(-1)!.confidence < 60))) warnings.push("定约字样不清，当前为候选定约，请核对 NT 与阶数");
   if (!dealer) warnings.push("未识别发牌方");
   if (!vulnerability) warnings.push("未识别局况");
   if (fan && !tableCards.length) warnings.push("当前墩仍需核对");
   if (SEATS.some((s) => (board.position.hands[s]?.length ?? 0) !== 13))
     warnings.push("存在缺失或未知手牌，不会自动凑满 52 张");
+  const visible = selected.filter(c => board.position.hands[c.seat]?.includes(c.card));
   self.postMessage({ progress: 100 });
-  await ocr.terminate();
-  await session.release();
-  URL.revokeObjectURL(runtimeURL);
   return {
     board,
-    candidates: selected,
+    candidates: visible,
     warnings,
     layout: white ? "text" : "cards",
-    ...(debug && import.meta.env.DEV ? {debug: {w,h,fan,white,sceneText,contractRead,contractAttempts,purple,stackReads,stackCards,stackDiagnostics,tableCardRegions,tableCards,seatMap,all: all.map(({pixels,scores,altScores,...c})=>({...c,modelLabel:scores?labels[scores.indexOf(Math.max(...scores))]:undefined,modelConfidence:scores?Math.max(...scores):undefined})),beforeReconcile:debugBeforeReconcile,afterReconcile:candidates}} : {}),
+    ...(debug && import.meta.env.DEV ? {debug: {regions,w,h,fan,white,sceneText,contractRead,contractAttempts,purple,stackReads,stackCards,stackDiagnostics,tableCardRegions,tableCards,seatMap,all: all.map(({pixels,scores,altScores,...c})=>({...c,modelLabel:scores?labels[scores.indexOf(Math.max(...scores))]:undefined,modelConfidence:scores?Math.max(...scores):undefined})),beforeReconcile:debugBeforeReconcile,afterReconcile:candidates}} : {}),
   };
 }
 self.onmessage = async ({ data }) => {

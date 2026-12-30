@@ -1,6 +1,8 @@
 #include <api/dll.h>
+#include <api/calc_dd_table.hpp>
 #include <api/solve_board.hpp>
 #include <solver_context/solver_context.hpp>
+#include <bit>
 #include <sstream>
 #include <string>
 #include <iostream>
@@ -21,6 +23,42 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* tt_solve(const char* input){
  if(code==1)for(int i=0;i<f.cards;i++){if(i)o<<',';o<<'['<<f.suit[i]<<','<<f.rank[i]<<','<<f.equals[i]<<','<<f.score[i]<<']';}
  o<<"]}";output=o.str();return output.c_str();
 }
+// A contract table requires a full deal. DDS also accepts balanced endings,
+// so check the hand size here before it checks rank bits and duplicate cards.
+static int solve_table(const char* input, DdTableResults& result) {
+  std::istringstream in(input);
+  DdTableDeal deal{};
+  for (auto& hand : deal.cards) {
+    int count = 0;
+    for (auto& holding : hand) {
+      if (!(in >> holding)) return RETURN_CARD_COUNT;
+      count += std::popcount(holding);
+    }
+    if (count != 13) return RETURN_CARD_COUNT;
+  }
+  in >> std::ws;
+  if (!in.eof()) return RETURN_CARD_COUNT;
+  return calc_dd_table(context(), deal, &result);
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE const char* tt_table(const char* input) {
+  DdTableResults result{};
+  const int code = solve_table(input, result);
+  std::ostringstream out;
+  out << "{\"code\":" << code << ",\"tricks\":[";
+  if (code == RETURN_NO_FAULT) {
+    for (int s = 0; s < DDS_STRAINS; ++s) {
+      for (int h = 0; h < DDS_HANDS; ++h) {
+        if (s || h) out << ',';
+        out << result.res_table[s][h];
+      }
+    }
+  }
+  out << "]}";
+  output = out.str();
+  return output.c_str();
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE const char* tt_par(const char* input){
  std::istringstream in(input);int dealer,vul;in>>dealer>>vul;DdTableResults t{};
  for(int s=0;s<5;s++)for(int h=0;h<4;h++)in>>t.res_table[s][h];
