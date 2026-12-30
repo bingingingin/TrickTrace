@@ -1,61 +1,153 @@
-import {type Position,type Constraint,type Card,type SampleResult} from '../core/types';
-export type LeadMode='beat'|'exact';
-export interface LeadResult extends Omit<SampleResult,'moves'> {
- mode:LeadMode; workers:number; samplingMs:number; solveMs:number;
- moves:{card:Card;expected:number|null;success:number;interval:[number,number]}[];
-}
-export interface LeadBatch {count:number;moves:{card:Card;sum:number;success:number}[]}
-export function rankLeads(moves:LeadResult["moves"], mode:LeadMode, objective:string) {
-  return [...moves].sort((a,b)=>(mode==='exact'&&objective==='tricks'?(a.expected!-b.expected!):b.success-a.success)|| (mode==='exact'?(a.expected!-b.expected!):0)||a.card.localeCompare(b.card));
+import type {Position, Constraint} from '../core/types';
+import {twoHandPosition} from '../core/two-hand';
+import {openingLeadPosition, validateOpeningLead} from './sampling';
+import {validateConstraints} from './lead-constraints';
+import type {LeadBatch} from './lead-batch';
+import type {AuctionPrior} from './auction-prior';
+import {type LeadResult, type LeadMode, mergeLeadBatches, leadEvidence} from './lead-results';
+import {checkpoints} from './statistics';
+
+export * from './lead-results';
+export type {LeadBatch} from './lead-batch';
+export type SimulationOptions = {adaptive?: boolean; prior?: AuctionPrior};
+
+type Draws = {samples: Position[]; attempts: number; count: number; exhaustive: boolean};
+type Saved = {data: LeadBatch; attempts: number; requested: number; exhaustive: boolean};
+const cache = new Map<string, Saved>();
+const active = new Set<(message:string) => void>();
+export function cancelLeadPool(message: string) { for (const cancel of [...active]) cancel(message); }
+export function clearSimulationCache() { cache.clear(); }
+
+function remember(key: string, saved: Saved) {
+  if ((cache.get(key)?.data.masks.length ?? 0) > saved.data.masks.length) return;
+  cache.delete(key);
+  cache.set(key, saved);
+  if (cache.size > 8) cache.delete(cache.keys().next().value!);
 }
 
-export function mergeLeadBatches(batches:LeadBatch[],attempts:number,seed:number,mode:LeadMode,objective:string):LeadResult{
- const stats=new Map<Card,{sum:number;success:number}>();let n=0;
- for(const batch of batches){n+=batch.count;for(const m of batch.moves){const s=stats.get(m.card)??{sum:0,success:0};s.sum+=m.sum;s.success+=m.success;stats.set(m.card,s);}}
- if(!n)throw Error('没有可汇总的模拟结果');
- const moves=[...stats].map(([card,s])=>{
-  const success=s.success/n,z=1.96,denom=1+z*z/n,center=(success+z*z/(2*n))/denom,half=z*Math.sqrt(success*(1-success)/n+z*z/(4*n*n))/denom;
-  return {card,expected:mode==='exact'?s.sum/n:null,success,interval:[Math.max(0,center-half),Math.min(1,center+half)] as [number,number]};
- });
- return {samples:n,attempts,seed,mode,workers:0,samplingMs:0,solveMs:0,moves:rankLeads(moves,mode,objective)};
+function prefix(data: LeadBatch, n: number): LeadBatch {
+  return {cards: data.cards, masks: data.masks.slice(0,n), totals: data.totals?.slice(0,n*data.cards.length)};
 }
-const active=new Set<(message:string)=>void>();
-export function cancelLeadPool(message:string){for(const cancel of [...active])cancel(message);}
-export function computeOpeningLead(args:unknown[],progress:((n:number)=>void)|undefined,timeout:number):Promise<LeadResult>{
- const [p,amount,seed,constraints,objective,mode='beat']=args as [Position,number,number,Constraint[],string,LeadMode?];
- return new Promise((resolve,reject)=>{
-  const workers:Worker[]=[];let finished=false,seq=0;
-  const cleanup=()=>{finished=true;clearTimeout(timer);active.delete(cancel);workers.forEach(w=>w.terminate());};
-  const cancel=(message:string)=>{if(finished)return;cleanup();reject(Error(message));};
-  const timer=setTimeout(()=>cancel('计算超时，可重试或缩小分析范围'),timeout);active.add(cancel);
-  const create=()=>{const w=new Worker(new URL('./solver.worker.ts',import.meta.url),{type:'module'});workers.push(w);return w;};
-  const call=(w:Worker,method:string,values:unknown[])=>new Promise<any>((yes,no)=>{
-   const id=++seq;
-   w.onerror=e=>{no(Error(e.message||'首攻求解线程加载失败'));};
-   w.onmessage=({data})=>{if(data.id!==id||finished)return;if(data.error)no(Error(data.error));else yes(data.result);};
-   w.postMessage({id,method,args:values});
+
+function solvePool(
+  position: Position, amount: number, seed: number, constraints: Constraint[], objective: string,
+  mode: LeadMode, options: SimulationOptions, declaring: boolean,
+  progress: ((n:number)=>void) | undefined, timeout: number,
+): Promise<LeadResult> {
+  validateConstraints(constraints);
+  if (!declaring) validateOpeningLead(position, amount);
+  if (declaring && (!Number.isInteger(amount) || amount < 16 || amount > 2000)) throw Error('样本数需在 16–2000 之间');
+  if (mode !== 'beat' && mode !== 'exact') throw Error('未知首攻求解模式');
+  if (!Number.isSafeInteger(seed)) throw Error('随机种子必须是整数');
+  // A small two-hand ending can switch to exact enumeration as the budget changes.
+  const key = JSON.stringify([2, declaring ? amount : 'lead', position, seed, constraints, options.prior]);
+  const cached = cache.get(key + mode);
+  const exact = mode === 'beat' ? cache.get(key+'exact') : undefined;
+  const saved = exact && exact.data.masks.length > (cached?.data.masks.length ?? 0) ? exact : cached;
+  const adaptive = mode === 'beat' && !!options.adaptive;
+  const stages = checkpoints(amount, adaptive);
+  const start = performance.now();
+
+  return new Promise((resolve, reject) => {
+    const workers: Worker[] = [];
+    let finished = false, seq = 0;
+    const cleanup = () => {
+      finished = true;
+      clearTimeout(timer);
+      active.delete(cancel);
+      workers.forEach(w => w.terminate());
+    };
+    const cancel = (message:string) => { if (!finished) { cleanup(); reject(Error(message)); } };
+    const timer = setTimeout(() => cancel('计算超时，可重试或缩小分析范围'), timeout);
+    active.add(cancel);
+    const create = () => {
+      const worker = new Worker(new URL('./solver.worker.ts',import.meta.url), {type:'module'});
+      workers.push(worker);
+      return worker;
+    };
+    const call = <T>(worker: Worker, method: string, args: unknown[]) =>
+      new Promise<T>((yes,no) => {
+        const id = ++seq;
+        worker.onerror = e => no(Error(e.message || '首攻求解线程加载失败'));
+        worker.onmessage = ({data}) => {
+          if (data.id !== id || finished) return;
+          if (data.error) no(Error(data.error));
+          else yes(data.result);
+        };
+        worker.postMessage({id, method, args});
+      });
+    void (async () => {
+      try {
+        const available = saved?.data.masks.length ?? 0;
+        const reuseOnly = saved && saved.requested === amount;
+        const draws: Draws = reuseOnly
+          ? {samples: [], attempts: saved.attempts, count: saved.exhaustive ? available : Math.min(available, amount), exhaustive: saved.exhaustive}
+          : await call<Draws>(create(), declaring ? 'twoDeals' : 'leadDeals',
+              [position, amount, seed, constraints, options.prior, available]);
+        const solveStart = performance.now();
+        const {count, attempts, exhaustive} = draws;
+        const reused = Math.min(available, count);
+        const cards = saved?.data.cards ?? [];
+        let data: LeadBatch | undefined;
+        if (saved) {
+          data = {cards, masks: new Uint16Array(count), totals: mode === 'exact' ? new Uint8Array(count*cards.length) : undefined};
+          data.masks.set(saved.data.masks.subarray(0,reused));
+          if (data.totals) data.totals.set(saved.data.totals!.subarray(0, reused * cards.length));
+        }
+        const memory = (navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 4;
+        const limit = Math.min(memory <= 2 ? 2 : memory <= 4 ? 4 : 8, Math.max(1,(navigator.hardwareConcurrency || 2)-1));
+        let cursor = reused, done = reused;
+        if (reused) progress?.(reused);
+        for (const target of (exhaustive ? [count] : stages)) {
+          const end = Math.min(count,target);
+          const needed = Math.min(limit, Math.ceil((end - cursor)/8));
+          while (workers.length < needed) create();
+          // Batches may arrive out of order. Never rank an incomplete prefix.
+          await Promise.all(workers.map(async worker => {
+            while (cursor < end && !finished) {
+              const offset = cursor;
+              const size = Math.min(8,end-offset);
+              cursor += size;
+              const chunk = draws.samples.slice(offset-reused,offset-reused+size);
+              const batch = await call<LeadBatch>(worker,'leadBatch',[chunk,mode,declaring]);
+              if (!data) data = {cards: batch.cards, masks: new Uint16Array(count),
+                totals: mode === 'exact' ? new Uint8Array(count * batch.cards.length) : undefined};
+              if (batch.masks.length !== size || batch.cards.join() !== data.cards.join() ||
+                (data.totals && batch.totals?.length !== size * data.cards.length)) throw Error('DDS 未返回精确墩数');
+              data.masks.set(batch.masks,offset);
+              if (data.totals) data.totals.set(batch.totals!,offset*data.cards.length);
+              done += size;
+              progress?.(done);
+            }
+          }));
+          if (finished) return;
+          if (!data || done < end) throw Error('没有可汇总的模拟结果');
+          const rows = prefix(data,end);
+          const result = mergeLeadBatches([rows],attempts,seed,mode,objective,declaring,exhaustive,stages.length);
+          if (end < count && !leadEvidence(result,objective).confirmed) continue;
+          result.early = end < count;
+          result.workers = workers.length;
+          result.samplingMs = solveStart - start;
+          result.solveMs = performance.now() - solveStart;
+          result.reused = Math.min(reused,end);
+          // An early prefix is not a completed fixed-size request.
+          if (end > reused) remember(key+mode,{data: rows,attempts,requested: result.early ? end : amount,exhaustive});
+          cleanup();
+          resolve(result);
+          return;
+        }
+      } catch (e) { cancel(e instanceof Error ? e.message : String(e)); }
+    })();
   });
-  void (async()=>{
-   try{
-    if(mode!=='beat'&&mode!=='exact')throw Error('未知首攻求解模式');
-    const start=performance.now(),first=create();
-    const {samples,attempts}=await call(first,'leadDeals',[p,amount,seed,constraints]) as {samples:Position[];attempts:number};
-    const samplingMs=performance.now()-start,solveStart=performance.now();
-    const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory??4;
-    const count=Math.min(memory<=2?2:memory<=4?4:8,Math.max(1,(navigator.hardwareConcurrency||2)-1),Math.ceil(samples.length/8));
-    for(let i=1;i<count;i++)create();
-    let cursor=0,done=0;const batches:LeadBatch[]=[];
-    await Promise.all(workers.map(async w=>{
-     while(cursor<samples.length&&!finished){const chunk=samples.slice(cursor,cursor+8);cursor+=chunk.length;
-      const batch=await call(w,'leadBatch',[chunk,mode]) as LeadBatch;
-      batches.push(batch);done+=batch.count;progress?.(done);
-     }
-    }));
-    if(finished)return;
-    const result=mergeLeadBatches(batches,attempts,seed,mode,objective);
-    result.workers=count;result.samplingMs=samplingMs;result.solveMs=performance.now()-solveStart;
-    cleanup();resolve(result);
-   }catch(e){cancel(e instanceof Error?e.message:String(e));}
-  })();
- });
+}
+
+export async function computeOpeningLead(args: unknown[], progress: ((n:number)=>void)|undefined, timeout: number) {
+  const [source,n,seed,cs,objective,mode='beat',options={}] =
+    args as [Position,number,number,Constraint[],string,LeadMode?,SimulationOptions?];
+  return solvePool(openingLeadPosition(source),n,seed,cs,objective,mode,options,false,progress,timeout);
+}
+
+export async function computeTwoHand(args: unknown[], progress: ((n:number)=>void)|undefined, timeout:number) {
+  const [source,n,seed,cs,objective] = args as [Position,number,number,Constraint[],string];
+  return solvePool(twoHandPosition(source),n,seed,cs,objective,'exact',{},true,progress,timeout);
 }

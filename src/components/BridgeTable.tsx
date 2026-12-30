@@ -27,6 +27,7 @@ export default function BridgeTable({ position, evaluation, rotation: rot, disab
   const shownCards = position.current.length ? position.current : (position.history.at(-1)?.cards ?? []);
   const completedVisible = position.current.length === 0 && position.history.length > 0;
   const shownTrickNumber = position.won[0] + position.won[1] + (completedVisible ? 0 : 1);
+  const played = position.history.flatMap((trick) => trick.cards).concat(position.current);
 
   const suitCards = (s: Seat, t: string) =>
     (position.hands[s] ?? []).filter((c) => suit(c) === t).sort((a, b) => rank(b) - rank(a));
@@ -45,7 +46,7 @@ export default function BridgeTable({ position, evaluation, rotation: rot, disab
             ) : null}
           </span>
           <small>
-            {position.hands[s]?.length ?? "?"}
+            <span>{position.hands[s]?.length ?? "?"}</span>
             {translate(" 张")}
           </small>
         </div>
@@ -57,35 +58,40 @@ export default function BridgeTable({ position, evaluation, rotation: rot, disab
         ) : (
           SUITS.map((t) => {
             const cards = suitCards(s, t);
+            const removed = played.filter(({ seat, card }) => seat === s && suit(card) === t);
             return (
               <div className={`suit-row ${t === "H" || t === "D" ? "red" : ""}`} key={t}>
                 <span className="suit-symbol">{SYMBOL[t]}</span>
-                <div className={cards.length > 6 ? "long-suit" : ""}>
+                <div>
                   {cards.map((c) => {
                     const m = evaluation?.moves.find((x) => x.card === c),
                       enabled = active && available.includes(c) && !disabled;
+                    const label = m
+                      ? translate("{0}：庄家 {1} 墩{2}", [
+                          fmt(c),
+                          m.tricks,
+                          m.optimal ? translate(" · 最优") : translate(" · 损失 {0} 墩", [m.loss]),
+                        ])
+                      : fmt(c);
                     return (
                       <button
                         key={c}
                         className={`card-rank ${m?.optimal ? "best" : ""}`}
                         disabled={!enabled}
                         onClick={() => playCard(c)}
-                        title={
-                          m
-                            ? translate("{0}：庄家 {1} 墩{2}", [
-                                fmt(c),
-                                m.tricks,
-                                m.optimal ? translate(" · 最优") : translate(" · 损失 {0} 墩", [m.loss]),
-                              ])
-                            : fmt(c)
-                        }
+                        title={label}
+                        aria-label={label}
                       >
-                        {c[1] === "T" ? "10" : c[1]}
+                        {c[1] === "T" ? <span className="ten">10</span> : c[1]}
                         {m && <i>{m.tricks}</i>}
                       </button>
                     );
                   })}
                   {!cards.length && <span className="void">—</span>}
+                  {/* Keep the original wrap count. A void marker already fills the first slot. */}
+                  {removed.slice(cards.length ? 0 : 1).map(({ card }) => (
+                    <span key={card} aria-hidden="true" />
+                  ))}
                 </div>
               </div>
             );

@@ -12,7 +12,7 @@ import {
   type Seat,
 } from "../core/types";
 import { parseHand, handText, next, validate } from "../core/cards";
-import { boardMetadata } from "../core/board-number";
+import { boardMetadata, boardName } from "../core/board-number";
 import type { Recognition } from "../vision/recognize";
 import CardPicker from "./CardPicker";
 import ImageReview from "./ImageReview";
@@ -100,7 +100,7 @@ export default function Editor({
                     const n = Number(e.target.value);
                     const meta = boardMetadata(n);
                     patch((q) => {
-                      if (/^牌局 \d+$/.test(q.name)) q.name = `牌局 ${n}`;
+                      if (q.number && q.name === boardName(q.number)) q.name = boardName(n);
                       Object.assign(q, meta);
                     });
                     setErr("");

@@ -51,17 +51,16 @@ option { background: var(--field); color: var(--ink); }
 [data-theme=dark] .picker-grid button { background: var(--field); border-color: var(--line); }
 [data-theme=dark] .picker-grid button.assigned { background: var(--selected); border-color: #91b176; }
 [data-theme=dark] .unknown-hand { background: repeating-linear-gradient(45deg,#253b30,#253b30 2px,#20352c 2px,#20352c 8px); }
-[data-theme=dark] :is(.local-badge,.board-number,.sidebar-bottom>button,.footnote,.contract-bar,.playback button,.playback>span,.branch-row,.line-button small,.line-button>svg,.result-hero>small,.moves-heading span,.move-list button>small,.move-list button.optimal small,.move-list button.optimal>svg,.result-note,.table-results th,.par>small,.par strong span,.line-panel>p,.trick-no,.line-cards small,.winner,.tactics>p,.tactic-index,.tactics details,footer,footer>span:first-child,.modal.compact p,.modal.compact li,.editor-content>p,.hand-inputs span,.hand-inputs small,.editor details,.editor-number span,.picker-hint,.hand-heading,.hand-heading small,.unknown-hand span,.trick-total span) { color: var(--muted); }
+[data-theme=dark] :is(.local-badge,.board-number,.sidebar-bottom>button,.footnote,.contract-bar,.playback button,.playback>span,.branch-row,.line-button small,.line-button>svg,.result-hero>small,.moves-heading span,.move-list button>small,.move-list button.optimal small,.move-list button.optimal>svg,.result-note,.table-results th,.line-panel>p,.trick-no,.line-cards small,.winner,.tactics>p,.tactic-index,.tactics details,footer,footer>span:first-child,.modal.compact p,.modal.compact li,.editor-content>p,.hand-inputs span,.hand-inputs small,.editor details,.editor-number span,.picker-hint,.hand-heading,.hand-heading small,.unknown-hand span,.trick-total span) { color: var(--muted); }
 [data-theme=dark] :is(.contract-bar b,.hand-heading b) { color: var(--ink); }
 [data-theme=dark] .line-trick { border-color: var(--line); }
 [data-theme=dark] .notice { background: #373821; color: #e2d79b; border-color: #62613a; }
 [data-theme=dark] :is(.notice.error,.record-list>span.mistake) { background: #402b28; color: #ffb1a1; border-color: #745047; }
-[data-theme=dark] .experiment-label { background: #373821; color: #e2d79b; }
 [data-theme=dark] .hint { color: #bcb58e!important; }
 [data-theme=dark] .ocr-selection { color: var(--ink)!important; }
 [data-theme=dark] .tactics article small.verified { color: #bdd995; }
-[data-theme=dark] :is(.sidebar-feature,.simulation-count,.count-options>button) { background: var(--field); border-color: var(--line); }
-[data-theme=dark] :is(.sidebar-feature.enabled,.feature-icon,.constraint-presets button,.lead-readiness,.lead-ranking .sample-move.best-lead,.lead-auction-table>b,.lead-panel-toolbar .lead-back:hover) { background: var(--soft); border-color: var(--line); }
+[data-theme=dark] :is(.count-options>button) { background: var(--field); border-color: var(--line); }
+[data-theme=dark] :is(.constraint-presets button,.lead-ranking .sample-move.best-lead,.lead-auction-table>b) { background: var(--soft); border-color: var(--line); }
 [data-theme=dark] :is(.count-options>button[aria-pressed=true],.constraint-presets button[aria-pressed=true]) { background: var(--green); color: var(--on-primary); border-color: var(--green); }
 [data-theme=dark] :is(.lead-auction-table,.lead-auction-table>*,.lead-seat-fields) { border-color: var(--line); }
 [data-theme=dark] .ccba-status { color: var(--green); }

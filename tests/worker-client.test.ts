@@ -1,3 +1,4 @@
+import {demoBoard} from '../src/core/demo';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {compute,cancelAll} from '../src/engine/client';
 
@@ -23,8 +24,11 @@ it('terminates active work and rejects its result before starting a new position
 });
 it('cancels every lead worker and ignores stale batch results',async()=>{
  vi.stubGlobal('navigator',{hardwareConcurrency:8,deviceMemory:8});
- const result=compute('openingLead',[{},16,42,[],'contract','beat']);const rejected=expect(result).rejects.toThrow('计算已取消');
- FakeWorker.instances[0].complete({samples:Array(16).fill({}),attempts:16});
+ const position=demoBoard().position;
+ Object.defineProperty(position.hands,'E',{get:()=>{throw Error('private hand accessed');}});
+ const result=compute('openingLead',[position,16,42,[],'contract','beat']);const rejected=expect(result).rejects.toThrow('计算已取消');
+ expect(FakeWorker.instances[0].last.args[0].hands).toEqual({N:null,E:null,S:null,W:position.hands.W});
+ FakeWorker.instances[0].complete({samples:Array(16).fill({}),attempts:16,count:16,exhaustive:false});
  await Promise.resolve();await Promise.resolve();
  expect(FakeWorker.instances.length).toBe(2);cancelAll();await rejected;
  for(const w of FakeWorker.instances){expect(w.terminate).toHaveBeenCalledOnce();w.complete({count:8,moves:[]});}

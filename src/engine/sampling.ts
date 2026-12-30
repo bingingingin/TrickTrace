@@ -1,7 +1,7 @@
 import { SEATS, SUITS, type Position, type Constraint, type SampleResult, type Seat, type Card } from '../core/types';
 import { deck, validate, turn, side, suit, legalCards, next } from '../core/cards';
 import type { Solver } from './dds';
-import { compileExpression, validateConstraints, hcp } from './lead-constraints';
+import { compileExpression, expressionLengths, validateConstraints, hcp, type SuitLengths } from './lead-constraints';
 import { constrainedDealer } from './constrained-dealer';
 
 export function randomSource(seed: number) {
@@ -122,10 +122,7 @@ function sampledPosition(p: Position, known: Seat[], unknown: Seat[], dealt: Car
   };
 }
 
-export function sampleDeals(
-  p: Position, amount: number, seed: number, constraints: Constraint[],
-  progress?: (n: number) => void, minimumKnown = 2,
-) {
+function dealContext(p: Position, constraints: Constraint[], minimumKnown: number) {
   validateConstraints(constraints);
   const errors = validate(p, false);
   if (errors.length) throw Error(errors.join('；'));
@@ -155,11 +152,103 @@ export function sampleDeals(
   }
 
   const accepts = compileFilter(p, known, unknown, played, constraints);
+  const bounds = unknown.map((seat, i) => {
+    const lengths = {} as SuitLengths;
+    for (const s of SUITS) {
+      const spent = played[seat].filter(c => suit(c) === s).length;
+      let lo = spent;
+      let hi = spent + (voids[seat].has(s) ? 0 : Math.min(sizes[i], pool.filter(c => suit(c) === s).length));
+      for (const c of constraints) {
+        const r = c.seat === seat && c.lengths?.[s];
+        if (!r) continue;
+        lo = Math.max(lo, r[0]);
+        hi = Math.min(hi, r[1]);
+      }
+      if (lo > hi) throw Error('花色长度、缺门与剩余牌数的约束互相冲突');
+      lengths[s] = [lo, hi];
+    }
+    return lengths;
+  });
+  const position = (dealt: Card[][]) => sampledPosition(p, known, unknown, dealt);
+  return { pool, unknown, sizes, played, voids, accepts, bounds, position };
+}
+
+// Exhaustive callers supply remaining hands in unknown-seat order. Here we
+// verify the actual partition and lengths, normally guaranteed by the dealer.
+// position() takes ownership of those arrays after accepts() succeeds.
+export function prepareDealFilter(p: Position, constraints: Constraint[], minimumKnown = 2) {
+  const { pool, unknown, sizes, played, bounds, accepts: matches, position } =
+    dealContext(p, constraints, minimumKnown);
+  const remaining = unknown.map((seat, i) => {
+    const lengths = {} as SuitLengths;
+    for (const s of SUITS) {
+      const used = played[seat].filter(c => suit(c) === s).length;
+      lengths[s] = [bounds[i][s][0] - used, bounds[i][s][1] - used];
+    }
+    return lengths;
+  });
+  const accepts = (dealt: Card[][]) => {
+    if (dealt.length !== unknown.length) return false;
+    const unused = new Set(pool);
+    for (let i = 0; i < unknown.length; i++) {
+      const hand = dealt[i];
+      if (hand.length !== sizes[i]) return false;
+      const counts = { S: 0, H: 0, D: 0, C: 0 };
+      for (const card of hand) {
+        if (!unused.delete(card)) return false;
+        counts[suit(card)]++;
+      }
+      for (const s of SUITS) {
+        const [lo, hi] = remaining[i][s];
+        if (counts[s] < lo || counts[s] > hi) return false;
+      }
+    }
+    return !unused.size && matches(dealt);
+  };
+  return { pool, unknown, sizes, accepts, position };
+}
+
+// Only constrain the proposal when the expression proves a tighter range
+// than the existing deal requirements. Keep the complete predicate in accepts.
+function dealerConstraints(context: ReturnType<typeof dealContext>, constraints: Constraint[]) {
+  const { pool, unknown, played, voids, bounds } = context;
+  const result = [...constraints];
+  unknown.forEach((seat, i) => {
+    const rules = constraints.filter(c => c.seat === seat);
+    if (!rules.some(c => c.expression)) return;
+    const points: [number,number] = [
+      Math.max(...rules.map(c => c.minHcp ?? 0)), Math.min(...rules.map(c => c.maxHcp ?? 37)),
+    ];
+    const used = played[seat];
+    const available = used.concat(pool.filter(c => !voids[seat].has(suit(c))));
+    let lengths = bounds[i];
+    for (const c of rules) {
+      if (!c.expression) continue;
+      const next = expressionLengths(c.expression, { played: used, available, lengths, points });
+      if (!next) throw Error(noDeals);
+      lengths = next;
+    }
+    const tighter: Partial<SuitLengths> = {};
+    for (const s of SUITS) {
+      if (lengths[s][0] > bounds[i][s][0] || lengths[s][1] < bounds[i][s][1]) tighter[s] = lengths[s];
+    }
+    if (Object.keys(tighter).length) result.push({ seat, lengths: tighter });
+  });
+  return result;
+}
+
+export function sampleDeals(
+  p: Position, amount: number, seed: number, constraints: Constraint[],
+  progress?: (n: number) => void, minimumKnown = 2, acceptSample?: (position: Position) => boolean,
+) {
+  const context = dealContext(p, constraints, minimumKnown);
+  const { pool, unknown, sizes, voids, played, accepts, position } = context;
+  const proposal = dealerConstraints(context, constraints);
   const hasBounds = unknown.some(s =>
-    voids[s].size || constraints.some(c => c.seat === s && Object.keys(c.lengths ?? {}).length));
+    voids[s].size || proposal.some(c => c.seat === s && Object.keys(c.lengths ?? {}).length));
   const rng = randomSource(seed);
   const deal = hasBounds
-    ? constrainedDealer(pool, unknown, sizes, constraints, played, voids, rng)
+    ? constrainedDealer(pool, unknown, sizes, proposal, played, voids, rng)
     : shuffledDealer(pool, sizes, rng);
   const limit = Math.max(10000, amount * 1000);
   const samples: Position[] = [];
@@ -168,7 +257,9 @@ export function sampleDeals(
     attempts++;
     const dealt = deal();
     if (!accepts(dealt)) continue;
-    samples.push(sampledPosition(p, known, unknown, dealt));
+    const sample = position(dealt);
+    if (acceptSample && !acceptSample(sample)) continue;
+    samples.push(sample);
     progress?.(samples.length);
   }
   if (!samples.length) throw Error(noDeals);
@@ -202,7 +293,7 @@ export function validateOpeningLead(p:Position,amount:number){
 }
 // Strip all non-leader information before dealing; never mutate the stored board.
 export function openingLeadPosition(source:Position):Position{
- const p=structuredClone(source);
- for(const seat of SEATS)if(seat!==p.leader)p.hands[seat]=null;
- return p;
+ const hands:Position['hands']={N:null,E:null,S:null,W:null};
+ hands[source.leader]=source.hands[source.leader];
+ return structuredClone({...source,hands});
 }

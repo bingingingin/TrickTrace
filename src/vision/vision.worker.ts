@@ -6,7 +6,8 @@ import { PSM } from "tesseract.js";
 import { classify, classifyStack } from "./glyphs";
 import { components, colourRegions, inverseVector, tensorOf, type Component } from "./pixels";
 import { textReader } from "./runtime";
-import { readVulnerability, selectTrick } from "./evidence";
+import { boardName } from "../core/board-number";
+import { readBoardNumber, readVulnerability, selectTrick } from "./evidence";
 import { SEATS, SUITS, type Card, type Seat, type Suit } from "../core/types";
 import { boardFromHands, sortCards } from "../core/cards";
 import type { Candidate, Recognition } from "./recognize";
@@ -896,7 +897,7 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
     if (interpretations.length) options.push(interpretations);
   }
   const tableCards = selectTrick(options);
-  const board = boardFromHands(["?", "?", "?", "?"], "图片识牌 · 待核对");
+  const board = boardFromHands(["?", "?", "?", "?"]);
   for (const s of SEATS) {
     const cards = selected.filter((c) => c.seat === s).map((c) => c.card);
     board.position.hands[s] = cards.length ? sortCards(cards) : null;
@@ -908,10 +909,9 @@ async function run(bitmap: ImageBitmap, debug = false): Promise<Recognition> {
   const compactScene = sceneText.replace(/\s+/g, " "),
     vulnerability = grid?.vulnerability ?? readVulnerability(sceneText);
   if (vulnerability) board.vulnerability = vulnerability;
-  const boardNumber = white
-    ? compactScene.match(/\b(\d{1,2})\s*\/\s*(?:12|16)\b/)?.[1]
-    : undefined;
-  if (boardNumber) board.number = Number(boardNumber);
+  // Discard the manual constructor's default 1 when no number was observed.
+  board.number = readBoardNumber(sceneText, white, dealer?.toUpperCase(), vulnerability);
+  if (board.number !== undefined) board.name = boardName(board.number);
   const auction = flatFourHands && dealer ? grid : undefined;
   if (auction) {
     board.auction = auction.calls;

@@ -21,7 +21,7 @@ export function extraUncontested(p:string[],passed:boolean):Rule|undefined{
   if(o==='1NT'&&(a==='3C'||a==='3D'))return r('单低花套邀请 3NT，不是转移叫','3.1');
   if(o==='1NT'&&a==='4S')return r('65 以上双低花；10–14 调整点不作为 HCP','3.1',{...both('C','D'),expression:'c 6+ OR d 6+'});
   if(passed&&/^1[HS]$/.test(o)){
-   if(a==='2NT')return r('已不叫方四张以上支持、至少两控制的邀请，不是杰可贝逼局','2.7',len(s,4));
+   if(a==='2NT')return r('已不叫方四张以上支持、至少两控制的邀请，不是杰可贝逼局','2.7',{...len(s,4),expression:'controls 2+'});
    if((a==='3D'||a==='3H')&&a[1]!==s)return r('已不叫方配合显示叫：9–11 点，四张将牌和四张所叫套','2.7',{...points(9,11),...both(s,a[1],4)});
    if(a===`3${s}`||a===`4${s}`)return r('已不叫方阻击/进攻型加叫，四张以上将牌','2.7',len(s,4));
   }

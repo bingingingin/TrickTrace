@@ -6,4 +6,5 @@ import './style.css';
 import './theme.css';
 import './workbench.css';
 import './table.css';
+import './analysis.css';
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);

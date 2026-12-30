@@ -21,17 +21,19 @@ try {
   });
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 120000 });
 
-  const feature = page.getByRole("switch", { name: /单明手最佳首攻/ });
-  assert.equal(await feature.getAttribute("aria-checked"), "false");
-  assert.equal(await page.getByRole("button", { name: "首攻", exact: true }).count(), 0);
-
+  const feature = page.getByRole("button", { name: "首攻", exact: true });
+  await feature.waitFor();
+  assert.equal(await feature.isEnabled(), true);
+  assert.equal(await page.getByRole("switch", { name: /单明手最佳首攻/ }).count(), 0);
+  assert.equal(await page.locator(".lead-analysis").count(), 0);
+  assert.equal(await page.locator(".result-tabs .active").innerText(), "逐张分析");
   await feature.click();
-  assert.equal(await feature.getAttribute("aria-checked"), "true");
-  await page.getByRole("button", { name: "首攻", exact: true }).waitFor();
   const choices = page.locator(".count-options > button");
+  await choices.first().waitFor();
   assert.deepEqual(await choices.allTextContents(), ["250", "1000", "2500", "5000"]);
   assert.equal(await page.getByLabel("自定义模拟次数").inputValue(), "1000");
   assert.equal(await page.getByRole('button',{name:/用开叫模板填充/}).count(),0);
+  await page.locator('.auction-editor > summary').click();
   await page.getByLabel('首攻分析叫牌').fill('1NT P 2D P 2H');
   await page.waitForFunction(()=>document.querySelector('input[aria-label="S ♥ 张数"]')?.value==='5+');
   assert.equal(await page.getByLabel('S ♦ 张数',{exact:true}).inputValue(),'');
@@ -56,7 +58,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('input[aria-label="S ♥ 张数"]')?.value==='3-4');
   assert.ok((await page.getByLabel('S 牌型与牌张条件').inputValue()).includes('AND'));
   await page.getByLabel('首攻分析叫牌').fill('1S P 1H');
-  await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='开始首攻分析')?.disabled);
+  await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='开始首攻分析')?.disabled);
   await page.getByLabel('首攻分析叫牌').fill('P P 1NT P 3NT P P P');
   await page.waitForFunction(()=>document.querySelector('input[aria-label="S 大牌点"]')?.value==='15-17');
   await page.getByRole('button',{name:'清空叫牌',exact:true}).click();
@@ -75,8 +77,10 @@ try {
   assert.equal(await page.getByRole('button',{name:'开始首攻分析',exact:true}).isDisabled(),true);
   await page.getByLabel('S 大牌点',{exact:true}).fill('15-17');
   await page.getByLabel('S 大牌点',{exact:true}).blur();
+  await page.locator('.auction-editor > summary').click();
   const sampleCount=Number(process.env.LEAD_TEST_COUNT||16);
   await page.getByLabel("自定义模拟次数").fill(String(sampleCount));
+  assert.equal(await page.evaluate(() => window.leadRequests), 0);
   const started=Date.now();
   await page.getByRole("button", { name: "开始首攻分析", exact: true }).click();
   await page.locator(".lead-ranking").waitFor({ timeout: 300000 });
@@ -85,9 +89,17 @@ try {
   const elapsedMs=Date.now()-started;
   assert.equal(await page.evaluate(()=>localStorage.getItem('tricktrace.v1')),beforeAnalysis);
   assert.equal(await page.locator('.unknown-hand').count(),0);
-  const timing=await page.locator('.lead-ranking-head small').innerText();
-  assert.equal(await page.getByText('快速模式不计算墩数',{exact:true}).count(),mode==='beat'?13:0);
-  assert.equal(await page.locator(".best-lead em").innerText(), "首选");
+  const timing=(await page.locator('.lead-ranking-head small').allInnerTexts()).join(' · ');
+  assert.equal(await page.locator('.lead-ranking .caption').filter({hasText:'快速模式不计算墩数'}).count(),mode==='beat'?1:0);
+  assert.equal(await page.locator('.lead-ranking .sample-move > span:first-of-type small').count(),mode==='beat'?0:13);
+  const percentages = await page.locator('.sample-move > span:first-of-type').allInnerTexts();
+  const leaders = percentages.filter(v => v === percentages[0]).length;
+  assert.equal(await page.locator('.best-lead').count(),leaders);
+  if(leaders>1) assert.deepEqual(await page.locator('.best-lead em').allInnerTexts(),Array(leaders).fill('并列'));
+  const beforeReuse = await page.evaluate(()=>window.leadRequests);
+  await page.getByRole('button',{name:'开始首攻分析',exact:true}).click();
+  await page.getByText('已复用全部结果',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.leadRequests),beforeReuse);
 
   if (mode === "exact") {
     const count = await page.evaluate(() => window.leadRequests);
@@ -131,7 +143,8 @@ try {
   assert.equal(await page.locator('.lead-ranking').count(),0);
   await page.getByRole('button',{name:'返回原牌局',exact:true}).click();
   assert.equal(await page.locator('.unknown-hand').count(),0);
-  assert.equal(await feature.getAttribute('aria-checked'),'false');
+  assert.equal(await feature.isVisible(), true);
+  assert.equal(await page.locator(".result-tabs .active").innerText(), "逐张分析");
   await page.waitForFunction(()=>!document.querySelector('.play-button').disabled);
   await page.getByRole('button',{name:'开始',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.playback>span')?.textContent==='1 / 52 张');
@@ -167,6 +180,7 @@ try {
   await page.getByRole('button',{name:'删除当前牌例',exact:true}).click();
   assert.equal(await page.locator('.workspace-heading h1').innerText(),'新牌局 1');
   assert.deepEqual(errors,[]);
+  assert.equal(await feature.isVisible(), true);
   const report = {
     url,
     passed: true,
@@ -182,7 +196,8 @@ try {
     ccbaAutoLink: true,
     deleteAndClear: true,
     leadCount: 13,
-    defaultEnabled: false,
+    defaultEnabled: true,
+    automaticStart: false,
     countChoices: [250, 1000, 2500, 5000],
     errors,
   };

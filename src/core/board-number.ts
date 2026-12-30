@@ -5,3 +5,4 @@ export function boardMetadata(number:number){
  return {number,dealer:SEATS[(number-1)%4],vulnerability:cycle[(number-1)%16]};
 }
 export function nextBoardNumber(boards:Board[]){return Array.from({length:99},(_,i)=>i+1).find(n=>!boards.some(b=>b.number===n))??1;}
+export function boardName(number:number){return `牌局 ${number}`;}

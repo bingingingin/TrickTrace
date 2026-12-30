@@ -1,3 +1,4 @@
+import { boardMetadata } from "../core/board-number";
 import { SEATS, type Board } from "../core/types";
 import type { Candidate } from "./recognize";
 
@@ -14,6 +15,30 @@ export function readVulnerability(text: string): Board["vulnerability"] | undefi
       : value === "NS" || value === "EW"
         ? value
         : undefined;
+}
+
+export function readBoardNumber(
+  text: string, white: boolean, dealer?: string, vulnerability?: Board["vulnerability"],
+): number | undefined {
+  const labelled = text.match(/\bBoard[ \t]*(?:No\.?)?[ \t]*[:#]?[ \t]*(\d{1,2})\b/i)
+    ?? text.match(/第[ \t]*(\d{1,2})[ \t]*副/);
+  if (labelled && Number(labelled[1]) > 0) return Number(labelled[1]);
+  if (!white) return;
+
+  // Only a standalone counter can identify a board. Scores such as NS:2/12 cannot.
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  for (const [i, line] of lines.entries()) {
+    const counter = line.match(/^(\d{1,2})\s*\/\s*(12|16)$/);
+    if (counter && +counter[1] > 0 && +counter[1] <= +counter[2]) return +counter[1];
+
+    // Small type sometimes loses the slash (e.g. 1112). Require the adjacent
+    // vulnerability label and both independently read metadata fields.
+    const joined = line.match(/^([1-9]\d?)(12|16)$/);
+    if (!joined || +joined[1] > +joined[2] || !dealer || !vulnerability ||
+        readVulnerability(lines[i - 1] ?? "") !== vulnerability) continue;
+    const meta = boardMetadata(Number(joined[1]));
+    if (meta.dealer === dealer && meta.vulnerability === vulnerability) return meta.number;
+  }
 }
 
 // Select one interpretation per observed card jointly. A slightly stronger

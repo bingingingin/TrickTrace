@@ -33,6 +33,7 @@ try {
     });
     const p = result.board.position;
     const stateExact = (!fixture.auction || JSON.stringify(fixture.auction) === JSON.stringify(result.board.auction)) && (!fixture.contract || fixture.contract === `${p.contract.level}${p.contract.strain}${p.contract.declarer}`) &&
+      (fixture.number === undefined || fixture.number === result.board.number) &&
       (!fixture.dealer || fixture.dealer === result.board.dealer) &&
       (!fixture.vulnerability || fixture.vulnerability === result.board.vulnerability) &&
       (!fixture.leader || fixture.leader === p.leader) &&

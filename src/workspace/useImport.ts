@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { boardName, nextBoardNumber } from "../core/board-number";
 import { importBoards } from "../core/formats";
 import { readProject, type Stored } from "../core/project";
 import type { Board } from "../core/types";
@@ -6,6 +7,7 @@ import { cancelRecognition, disposeRecognition, recognize, type Recognition } fr
 
 type Props = {
   boardId: string;
+  boards: Board[];
   editing: Board | null;
   setEditing: (board: Board | null) => void;
   setStore: (store: Stored) => void;
@@ -16,7 +18,7 @@ type Props = {
 
 // Import has its own generation: a solver completing in the background must
 // never dismiss an upload, and a superseded decode must never open the editor.
-export function useImport({ boardId, editing, setEditing, setStore, addBoards, setError, stop }: Props) {
+export function useImport({ boardId, boards, editing, setEditing, setStore, addBoards, setError, stop }: Props) {
   const generation = useRef(0);
   const [image, setImage] = useState<{ url: string; result: Recognition } | null>(null);
   const [importing, setImporting] = useState<number | null>(null);
@@ -57,6 +59,11 @@ export function useImport({ boardId, editing, setEditing, setStore, addBoards, s
           if (id === generation.current) setImporting(n);
         });
         if (id !== generation.current) return;
+        // A local sequence number is not evidence about the dealer or vulnerability.
+        if (result.board.number === undefined) {
+          result.board.number = nextBoardNumber(boards);
+          result.board.name = boardName(result.board.number);
+        }
         setImage({ result, url: URL.createObjectURL(file) });
         setEditing(result.board);
       } else {
@@ -88,6 +95,6 @@ export function useImport({ boardId, editing, setEditing, setStore, addBoards, s
     }
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [boardId]);
+  }, [boardId, boards]);
   return { fileInput, cancelImport, importing, image };
 }

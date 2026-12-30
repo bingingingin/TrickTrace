@@ -14,9 +14,14 @@ try {
  const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:120000});
  assert.equal(response.status(),200);
  assert.equal(response.headers()['cross-origin-embedder-policy'],'require-corp');
+ async function checkNumber(number){
+  assert.equal(await page.getByLabel('第几副牌').inputValue(),String(number));
+  assert.equal(await page.getByLabel('牌局名称').inputValue(),'牌局 '+number);
+ }
  const fixture=JSON.parse(await fs.readFile('tests/fixtures/recognition.json','utf8')).find(f=>f.file==='双明手4.jpg');
  await page.locator('input[type=file]').setInputFiles('images/'+fixture.file);
  await page.getByLabel('N 手牌文本',{exact:true}).waitFor({timeout:180000});
+ await checkNumber(fixture.number);
  for(const [i,seat] of [...'NESW'].entries())assert.equal(await page.getByLabel(`${seat} 手牌文本`,{exact:true}).inputValue(),fixture.hands[i]);
  await page.getByRole('button',{name:'关闭',exact:true}).click();
  const partial=JSON.parse(await fs.readFile('tests/fixtures/recognition.json','utf8')).find(f=>f.file==='防守分析1.jpg');
@@ -30,10 +35,12 @@ try {
  assert.equal(await page.locator('.editor-fields label').filter({hasText:/^局况/}).locator('select').inputValue(),'EW');
  assert.equal(await page.locator('.editor-fields label').filter({hasText:/本墩引牌方/}).locator('select').inputValue(),'N');
  assert.equal(await page.getByLabel('当前墩已出牌，按顺序空格分隔',{exact:true}).inputValue(),'D5 DT');
+ await checkNumber(2); // The demo occupies 1. The screenshot contains scores, no board number.
  const verifiedFiles=[fixture.file,partial.file];
  let verifiedVisibleCards=77;
  if(process.env.OCR_EXTENDED==='1'){
   const fixtures=JSON.parse(await fs.readFile('tests/fixtures/recognition.json','utf8'));
+  fixtures.push(...JSON.parse(await fs.readFile('tests/fixtures/recognition-extra.json','utf8')));
   const examples=fixtures.filter(f=>!verifiedFiles.includes(f.file)).map(f=>({...f,path:'images/'+f.file}));
   for(const dataset of ['independent','holdout']){
    const manifest=JSON.parse(await fs.readFile(`artifacts/ocr-${dataset}/manifest.json`,'utf8'));
@@ -47,6 +54,7 @@ try {
    await page.locator('input[type=file]').setInputFiles(f.path);
    await page.getByLabel('N 手牌文本',{exact:true}).waitFor({timeout:180000});
    for(const [i,seat] of [...'NESW'].entries())assert.equal(await page.getByLabel(`${seat} 手牌文本`,{exact:true}).inputValue(),f.hands[i],`${f.file} ${seat}`);
+   await checkNumber(f.number ?? 2);
    for(const [field,selector] of [['dealer',/^发牌/],['vulnerability',/^局况/],['leader',/本墩引牌方/]]){
     if(f[field])assert.equal(await page.locator('.editor-fields label').filter({hasText:selector}).locator('select').inputValue(),f[field],`${f.file} ${field}`);
    }

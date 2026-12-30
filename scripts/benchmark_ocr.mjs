@@ -43,7 +43,7 @@ for (const dataset of ["independent", "holdout"]) {
 }
 tests.push(
   ...tests
-    .filter((t) => t.dataset === "supplied")
+    .filter((t) => t.dataset === "supplied" || t.dataset === "supplemental")
     .flatMap((t) => [960, 720].map((width) => ({ ...t, dataset: "variants", width }))),
 );
 const results = process.env.OCR_RESUME ? JSON.parse(await fs.readFile(output, "utf8")).results : [];
@@ -119,6 +119,7 @@ try {
             t.contract === `${p.contract.level}${p.contract.strain}${p.contract.declarer}`) &&
           (!t.current ||
             JSON.stringify(t.current) === JSON.stringify(p.current.map((c) => c.seat + c.card))) &&
+          (t.number === undefined || t.number === result.board.number) &&
           (!t.dealer || t.dealer === result.board.dealer) &&
           (!t.vulnerability || t.vulnerability === result.board.vulnerability) &&
           (!t.leader || t.leader === p.leader);
@@ -128,6 +129,7 @@ try {
         const metadata = {
           auction: result.board.auction,
           contract: `${p.contract.level}${p.contract.strain}${p.contract.declarer}`,
+          number: result.board.number,
           dealer: result.board.dealer,
           vulnerability: result.board.vulnerability,
           leader: p.leader,

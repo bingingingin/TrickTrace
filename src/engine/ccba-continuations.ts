@@ -158,7 +158,9 @@ export function contestedContinuation(o:string,overcall:string,response:string,p
  const last=p.at(-1)!;
  if(p.length===2){
   if(o==='1NT'&&overcall==='2C'){
-   if(last==='P')return r('兰迪后选择梅花：六张以上好梅花','3.9',len('C',6));
+   // §3.9 lists both Pass and Double over 2C. After a new bid, passing
+   // no longer elects to play clubs.
+   if(last==='P'&&(response==='P'||response==='X'))return r('兰迪后选择梅花：六张以上好梅花','3.9',len('C',6));
    if(response==='X'){
     if(last==='2D')return r('兰迪被加倍后六张以上半坚固方片，建议打','3.9',len('D',6));
     if(last==='XX')return r('兰迪被加倍后再加倍要求示选，高花等长','3.9',{expression:'(h 0 AND s 0) OR (h 1 AND s 1) OR (h 2 AND s 2) OR (h 3 AND s 3) OR (h 4 AND s 4) OR (h 5 AND s 5) OR (h 6 AND s 6)'});

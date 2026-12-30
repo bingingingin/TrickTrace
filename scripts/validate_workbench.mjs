@@ -25,7 +25,7 @@ try {
   await ready();
   assert.deepEqual(
     resources.filter(
-      (path) => /^\/(models|ocr)\//.test(path) || /\/(LeadConstraints|Editor)[.-]/.test(path),
+      (path) => /^\/(models|ocr)\//.test(path) || /\/(LeadConstraints|SimulationPanel|Editor)[.-]/.test(path),
     ),
     [],
   );
@@ -92,13 +92,22 @@ try {
     for (const [i, s] of [..."NESW"].entries()) {
       assert.equal(await page.getByLabel(s + " 手牌文本", { exact: true }).inputValue(), expected[i]);
     }
+    const number = page.getByLabel("第几副牌");
+    const name = page.getByLabel("牌局名称");
+    assert.equal(await number.inputValue(), "5");
+    assert.equal(await name.inputValue(), "牌局 5");
+    await number.fill("15");
+    assert.equal(await name.inputValue(), "牌局 15");
+    await name.fill("牌局 88");
+    await number.fill("9");
+    assert.equal(await name.inputValue(), "牌局 88");
     await page.locator(".ocr-box").first().click();
     assert.equal(await page.locator('[data-review="true"][aria-pressed="true"]').count(), 1);
     await page.locator(".editor .close").click();
     assert.equal(await project(), saved);
     page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "清空全部", exact: true }).click();
-    await page.getByRole("switch", { name: /单明手最佳首攻/ }).click();
+    await page.getByRole("button", { name: "首攻", exact: true }).click();
     await upload.setInputFiles("images/双明手4.jpg");
     await progress.waitFor();
     await page.locator(".lead-setup button").click();

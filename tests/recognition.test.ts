@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VisionClient, type Candidate } from "../src/vision/recognize";
-import { readVulnerability, selectTrick } from "../src/vision/evidence";
+import { readBoardNumber, readVulnerability, selectTrick } from "../src/vision/evidence";
 import { rankLeads, type LeadResult } from "../src/engine/lead-pool";
 
 function candidate(seat: Candidate["seat"], card: Candidate["card"], confidence = 1): Candidate {
@@ -8,6 +8,19 @@ function candidate(seat: Candidate["seat"], card: Candidate["card"], confidence 
 }
 
 describe("image evidence", () => {
+  it("reads a board label or a standalone board counter, never a score", () => {
+    expect(readBoardNumber("Board No. 18", false)).toBe(18);
+    expect(readBoardNumber("第 25 副", false)).toBe(25);
+    expect(readBoardNumber("8 / 12", true)).toBe(8);
+    expect(readBoardNumber("NS:2/12\n0/12\n13/12\nBoard 100", true)).toBeUndefined();
+    expect(readBoardNumber("8/12", false)).toBeUndefined();
+  });
+  it("requires two corroborating fields to recover a missing slash", () => {
+    expect(readBoardNumber("Vul:None\n1112", true, "S", "None")).toBe(11);
+    expect(readBoardNumber("Vul:None\n1112", true, "W", "None")).toBeUndefined();
+    expect(readBoardNumber("Vul:NS\n1112", true, "S", "NS")).toBeUndefined();
+    expect(readBoardNumber("1112", true, "S", "None")).toBeUndefined();
+  });
   it("cannot read a score line as vulnerability", () => {
     expect(readVulnerability("None Vul\nNS:0/10")).toBe("None");
     expect(readVulnerability("Vul: E-W")).toBe("EW");

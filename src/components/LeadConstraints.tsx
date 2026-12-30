@@ -40,7 +40,6 @@ export default function LeadConstraints({leader,declarer,dealer,auction,vulnerab
  const add=(call:string)=>setCalls([...tokens,call].join(' '));
  const toggle=(expression:string)=>{const clauses=(c.expression??'').split(',').map(s=>s.trim()).filter(Boolean);update(seat,{expression:(clauses.includes(expression)?clauses.filter(s=>s!==expression):[...clauses,expression]).join(', ')});};
  return <section className="lead-constraints">
-  <h4>{translate("叫牌与手牌条件")}</h4>
   <div className="lead-auction-table" aria-label={translate("叫牌记录")}>
    {SEATS.map(s=><b key={s}>{translate(LABEL[s])}</b>)}
    {Array.from({length:SEATS.indexOf(dealer)},(_,i)=><span key={`blank${i}`}>—</span>)}

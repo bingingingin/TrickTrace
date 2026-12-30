@@ -1,6 +1,7 @@
 [
   {
     "file": "双明手1.jpg",
+    "number": 8,
     "hands": [
       "AK73.Q94.KQ98.A3",
       "J.JT8.JT543.QT97",
@@ -62,6 +63,7 @@
   },
   {
     "file": "双明手4.jpg",
+    "number": 5,
     "hands": [
       "AQ.KJ62.T732.K54",
       "KT52.9.QJ865.T32",

@@ -14,8 +14,8 @@ const results=fixtures.map(f=>{
  });
  const p=r.board.position,contract=`${p.contract.level}${p.contract.strain}${p.contract.declarer}`,
   current=p.current.map(c=>`${c.seat}${c.card}`),
-  metadata={contract,dealer:r.board.dealer,vulnerability:r.board.vulnerability,leader:p.leader,current},
-  metadataExact=(!f.auction||JSON.stringify(f.auction)===JSON.stringify(r.board.auction))&&(!f.contract||f.contract===contract)&&(!f.dealer||f.dealer===r.board.dealer)&&(!f.vulnerability||f.vulnerability===r.board.vulnerability)&&(!f.leader||f.leader===p.leader)&&(!f.current||JSON.stringify(f.current)===JSON.stringify(current));
+  metadata={contract,number:r.board.number,dealer:r.board.dealer,vulnerability:r.board.vulnerability,leader:p.leader,current},
+  metadataExact=(f.number===undefined||f.number===r.board.number)&&(!f.auction||JSON.stringify(f.auction)===JSON.stringify(r.board.auction))&&(!f.contract||f.contract===contract)&&(!f.dealer||f.dealer===r.board.dealer)&&(!f.vulnerability||f.vulnerability===r.board.vulnerability)&&(!f.leader||f.leader===p.leader)&&(!f.current||JSON.stringify(f.current)===JSON.stringify(current));
  return {file:f.file,exact:differences.every(d=>d.exact)&&metadataExact,metadataExact,metadata,differences};
 });
 const model=JSON.parse(await fs.readFile('public/models/glyphs.json','utf8'));

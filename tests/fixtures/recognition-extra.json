@@ -1,16 +1,19 @@
 [
   {
     "file": "双明手6.jpg",
+    "number": 12,
     "hands": ["QJT84.J3.QT.AJ54", "A732.Q96.854.Q76", "K95.AKT872.K32.K", "6.54.AJ976.T9832"],
     "dealer": "W", "vulnerability": "NS"
   },
   {
     "file": "双明手7.jpg",
+    "number": 11,
     "hands": ["A743.3.QJT.JT864", "82.964.A9863.Q92", "K9.AQ872.K542.AK", "QJT65.KJT5.7.753"],
     "dealer": "S", "vulnerability": "None"
   },
   {
     "file": "双明手8.jpg",
+    "number": 10,
     "hands": ["J93.J8.AKT63.K98", "KT82.Q975.Q54.A2", "A6.AT432.92.T653", "Q754.K6.J87.QJ74"],
     "dealer": "E", "vulnerability": "All"
   }
