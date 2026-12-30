@@ -1,0 +1,36 @@
+import {chromium} from '@playwright/test'
+import assert from 'node:assert/strict'
+const browser=await chromium.launch({channel:'chrome',headless:true})
+const url=process.env.TRICKTRACE_URL||process.argv[2]||'http://127.0.0.1:4173/'
+try {
+ const p=await browser.newPage({viewport:{width:1440,height:990}})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url())})
+ await p.goto(url,{waitUntil:'domcontentloaded',timeout:120000})
+ const button=name=>p.getByRole('button',{name,exact:true})
+ await p.locator('.move-list button:enabled').first().waitFor({timeout:120000})
+ await button('首攻').click()
+ await p.locator('.auction-editor > summary').click()
+ await p.getByLabel('首攻分析叫牌').fill('P P 1NT P 3NT P P P')
+ assert.equal(await p.getByLabel('严格执行自动叫牌条件').isChecked(),false)
+ await p.locator('.auction-editor > summary').click()
+ await p.getByLabel('自定义模拟次数').fill('1000')
+ await button('开始首攻分析').click()
+ const preview=p.locator('.lead-ranking[data-preview=true]')
+ await preview.waitFor({timeout:120000})
+ assert.match(await preview.innerText(),/初步排序/)
+ assert.equal(await preview.locator('.sample-move').count(),13)
+ await p.locator('button[title="取消计算"]').click()
+ await p.locator('.lead-ranking').waitFor({state:'detached'})
+ await button('开始首攻分析').click()
+ await preview.waitFor({timeout:120000})
+ const first=await preview.locator('.ranking-summary').innerText()
+ const result=p.locator('.lead-ranking:not([data-preview])')
+ await result.waitFor({timeout:180000})
+ assert.equal(await result.locator('.sample-move').count(),13)
+ assert.match(await result.innerText(),/1000 个有效分布/)
+ const final=await result.locator('.ranking-summary').innerText()
+ assert.deepEqual(errors,[])
+ console.log(JSON.stringify({url,first,final,cancelAndRetry:true,errors}))
+}finally{await browser.close()}

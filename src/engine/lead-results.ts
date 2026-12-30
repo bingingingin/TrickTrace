@@ -1,11 +1,12 @@
 import {rank, suit} from '../core/cards';
-import {type Card, type SampleResult, SUITS} from '../core/types';
+import {type Strain, type Card, type SampleResult, SUITS} from '../core/types';
 import type {LeadBatch} from './lead-batch';
 import {wilson, reliablyAhead} from './statistics';
 
 export type LeadMode = 'beat' | 'exact';
 export interface LeadResult extends Omit<SampleResult, 'moves'> {
   mode: LeadMode;
+  strain?: Strain;
   workers: number;
   samplingMs: number;
   solveMs: number;
@@ -18,16 +19,24 @@ export interface LeadResult extends Omit<SampleResult, 'moves'> {
   moves: {card: Card; expected: number | null; success: number; interval: [number, number]}[];
 }
 
-export function rankLeads(moves: LeadResult['moves'], mode: LeadMode, objective: string) {
+export function rankLeads(moves: LeadResult['moves'], mode: LeadMode, objective: string, strain?: Strain) {
+  // Use visible suit texture only to order genuine ties. Never add pseudo-wins.
+  const priority = (card: Card) => {
+    const same = moves.filter(m => suit(m.card) === suit(card));
+    const sequence = rank(card) >= 10 && same.some(m => rank(m.card) === rank(card) - 1);
+    const singleton = strain !== 'NT' && suit(card) !== strain && same.length === 1;
+    return (sequence ? 1000 : 0) + (singleton ? 500 : 0)
+      + (strain === 'NT' ? 20 * same.length : 0) - rank(card);
+  };
   return [...moves].sort((a,b) =>
     (mode === 'exact' && objective === 'tricks' ? a.expected! - b.expected! : b.success - a.success)
     || (mode === 'exact' ? a.expected! - b.expected! : 0)
-    || a.card.localeCompare(b.card));
+    || priority(b.card) - priority(a.card) || a.card.localeCompare(b.card));
 }
 
 export function mergeLeadBatches(
   batches: LeadBatch[], attempts: number, seed: number, mode: LeadMode, objective: string,
-  declaring = false, exhaustive = false, looks = 1,
+  declaring = false, exhaustive = false, looks = 1, strain?: Strain,
 ): LeadResult {
   const cards = batches[0]?.cards;
   const samples = batches.reduce((n, row) => n + row.masks.length, 0);
@@ -60,15 +69,15 @@ export function mergeLeadBatches(
   const sorted = declaring ? moves.sort((a,b) =>
     (objective === 'tricks' ? b.expected! - a.expected! : b.success - a.success) ||
     b.expected! - a.expected! || b.success - a.success || rank(a.card) - rank(b.card) ||
-    SUITS.indexOf(suit(a.card)) - SUITS.indexOf(suit(b.card))) : rankLeads(moves, mode, objective);
-  return {samples, attempts, seed, mode, workers: 0, samplingMs: 0, solveMs: 0,
+    SUITS.indexOf(suit(a.card)) - SUITS.indexOf(suit(b.card))) : rankLeads(moves, mode, objective, strain);
+  return {samples, attempts, seed, mode, strain, workers: 0, samplingMs: 0, solveMs: 0,
     reused: 0, early: false, exhaustive, looks, wins, moves: sorted};
 }
 
 // Only a run of touching ranks in the known opening hand guarantees equivalence.
 // Identical observed masks alone do not justify eliminating a competing lead.
 export function leadEvidence(result: LeadResult, objective: string) {
-  const moves = rankLeads(result.moves, result.mode, objective);
+  const moves = rankLeads(result.moves, result.mode, objective, result.strain);
   const top = moves[0], byMean = result.mode === 'exact' && objective === 'tricks';
   const leaders = moves.filter(m => byMean ? m.expected === top.expected : m.success === top.success);
   const ranks = new Set(moves.filter(m => suit(m.card) === suit(top.card)).map(m => rank(m.card)));

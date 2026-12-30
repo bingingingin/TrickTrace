@@ -1,5 +1,5 @@
 import {cancelTwoHandLine, computeTwoHandLine} from './two-hand-pool';
-import {cancelLeadPool,computeOpeningLead,computeTwoHand} from './lead-pool';
+import {releaseWorkers,cancelLeadPool,computeOpeningLead,computeTwoHand} from './lead-pool';
 let worker: Worker | undefined;
 let seq = 0;
 const pending = new Map<
@@ -32,6 +32,7 @@ function ensure() {
 }
 export function cancelAll(message = "计算已取消", terminateIdle = false) {
   cancelLeadPool(message);
+  if (terminateIdle) releaseWorkers();
   cancelTwoHandLine(message);
   if (pending.size || terminateIdle) {
     worker?.terminate();

@@ -50,12 +50,19 @@ it('checks ordered prefixes, never treats early estimates as a completed fixed r
   }
   vi.stubGlobal('Worker',WorkerMock);
   vi.stubGlobal('navigator',{deviceMemory:8,hardwareConcurrency:8});
+  const preview=vi.fn();
   const run=(adaptive:boolean, seed=42, cs:unknown[]=[])=>computeOpeningLead(
-    [p,256,seed,cs,'contract','beat',{adaptive}],undefined,5000);
+    [p,256,seed,cs,'contract','beat',{adaptive,preview}],undefined,5000);
   const first=await run(true);
+  expect(preview).toHaveBeenCalledOnce();
+  expect(preview.mock.calls[0][0].samples).toBe(64);
+  expect(preview.mock.calls[0][0].moves[0].success).toBe(1);
   expect(first.early).toBe(true);
   expect(first.samples).toBe(128);
   expect(solved).toBe(128);
+  const small=await computeOpeningLead([p,128,42,[],'contract','beat'],undefined,5000);
+  expect(small.reused).toBe(128);
+  expect(small.attempts).toBe(128);
   const fixed=await run(false);
   expect(fixed.reused).toBe(128);
   expect(fixed.samples).toBe(256);

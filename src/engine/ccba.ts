@@ -6,7 +6,7 @@ import {continuations,contestedContinuation,forcingCompetition,escapeContinuatio
 export const CCBA_SOURCE='https://oss.xinruibridge.com/doc/ccba_word_v2.2.zip';
 export const CCBA_VERSION='新睿二盖一（CCBA v2.2）';
 export interface BidMeaning {index:number;seat:Seat;call:string;description:string;section:string;applied:boolean;constrained?:boolean}
-export interface AuctionInference {constraints:Constraint[];meanings:BidMeaning[];error?:string}
+export interface AuctionInference {constraints:Constraint[];meanings:BidMeaning[];error?:string;syntaxError?:string}
 type Bounds=[number,number];
 type Rule={patch:Omit<Constraint,'seat'>;description:string;section:string};
 const r=(description:string,section:string,patch:Rule['patch']={}):Rule=>({description,section,patch});
@@ -192,7 +192,7 @@ function intersect(old:Constraint|undefined,seat:Seat,patch:Rule['patch']):Const
 }
 export function inferCCBA(text:string,dealer:Seat,vulnerability?:Board['vulnerability']):AuctionInference{
  if(!text.trim())return {constraints:[],meanings:[]};
- let calls:string[];try{calls=auctionCalls(text,dealer);}catch(e){return {constraints:[],meanings:[],error:(e as Error).message};}
+ let calls:string[];try{calls=auctionCalls(text,dealer);}catch(e){return {constraints:[],meanings:[],syntaxError:(e as Error).message,error:(e as Error).message};}
  const constraints=new Map<Seat,Constraint>(),meanings:BidMeaning[]=[];
  const start=calls.findIndex(c=>c!=='P');if(start<0)return {constraints:[],meanings:[]};
  const opener=SEATS[(SEATS.indexOf(dealer)+start)%4],side=SEATS.indexOf(opener)%2;

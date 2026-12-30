@@ -7,9 +7,9 @@ native='--native' in sys.argv
 compiler=shutil.which('g++') if native else str(root/'.tools/emsdk/upstream/emscripten/em++.bat' if os.name=='nt' else root/'.tools/emsdk/upstream/emscripten/em++')
 out=root/('artifacts/native' if native else 'public/dds')
 out.mkdir(parents=True,exist_ok=True)
-cache=root/('.cache/native' if native else '.cache/wasm');cache.mkdir(parents=True,exist_ok=True)
+cache=root/('.cache/native' if native else '.cache/wasm-lto');cache.mkdir(parents=True,exist_ok=True)
 flags=['-std=c++20','-O2','-DNDEBUG','-I'+str(src)]
-if not native: flags+=['-fexceptions']
+if not native: flags+=['-O3','-flto','-fexceptions']
 sources=sorted(src.rglob('*.cpp'))+[root/'native/bridge.cpp']
 def compile_one(p):
  obj=cache/(str(p.relative_to(root)).replace('/','_').replace('\\','_')+'.o')

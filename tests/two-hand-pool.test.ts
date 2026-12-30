@@ -1,3 +1,4 @@
+import {clearSimulationCache} from '../src/engine/lead-pool';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { play } from '../src/core/cards';
 import { demoBoard } from '../src/core/demo';
@@ -22,6 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cancelTwoHandLine('test cleanup');
+  clearSimulationCache();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -62,4 +64,29 @@ it('terminates the route on timeout and can immediately start another', async ()
 it('rejects a defense turn before starting a worker', async () => {
   await expect(computeTwoHandLine([play(source, 'SA'), ...args.slice(1)], undefined, 50)).rejects.toThrow('防守方');
   expect(Coordinator.latest).toBeUndefined();
+});
+
+it('copies route hits, includes objective and model, and only reuses the same public information', async () => {
+  const line = {decisions:[{card:'SA'}]};
+  const first = computeTwoHandLine(args,undefined,5000);
+  const worker = Coordinator.latest!;
+  worker.onmessage({data:{result:line}});
+  await first;
+  line.decisions[0].card='D4';
+  const hidden = {...source,hands:{...source.hands,E:null,W:null}};
+  const hit = await computeTwoHandLine([hidden,...args.slice(1)],undefined,5000);
+  expect(hit.decisions[0].card).toBe('SA');
+  expect(Coordinator.latest).toBe(worker);
+  for(const changed of [[source,128,42,[],'tricks'],[...args,{rules:[],strength:true,fit:true}]]) {
+    const prev = Coordinator.latest;
+    const pending = computeTwoHandLine(changed,undefined,5000);
+    expect(Coordinator.latest).not.toBe(prev);
+    const failed = expect(pending).rejects.toThrow('stop');
+    cancelTwoHandLine('stop');
+    await failed;
+  }
+  clearSimulationCache();
+  const again = computeTwoHandLine(args,undefined,5000);
+  Coordinator.latest!.onmessage({data:{result:line}});
+  expect((await again).decisions[0].card).toBe('D4');
 });

@@ -48,8 +48,9 @@ interface Props {
   lead: boolean;
   playCard: (c:Card) => void;
   busy: boolean;
+  pending?: boolean;
 }
-export function SimulationResults({result,line,amount,objective,lead,playCard,busy}:Props) {
+export function SimulationResults({result,line,amount,objective,lead,playCard,busy,pending}:Props) {
   const anchor=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     const target=anchor.current;
@@ -70,10 +71,10 @@ export function SimulationResults({result,line,amount,objective,lead,playCard,bu
     moves.find(m=>!leaders.includes(m)) ?? moves[1];
   const a = result?.wins[first.card], b = other && result?.wins[other.card];
   const wins = other ? a?.[other.card] ?? 0 : 0, losses = b?.[first.card] ?? 0;
-  const title = leaders.length>1 ? t("并列第一") : evidence?.confirmed ? t("可靠领先")
+  const title = pending ? t("初步排序 · 仍在计算") : leaders.length>1 ? t("并列第一") : evidence?.confirmed ? t("可靠领先")
     : lead ? t("样本第一") : t("推荐出牌");
   const byMean = objective==='tricks' && first.expected!==null;
-  return <div className="lead-ranking" ref={anchor}>
+  return <div className="lead-ranking" data-preview={pending || undefined} ref={anchor}>
     <div className="ranking-summary">
       <small>{title}</small>
       <div>{leaders.map(m => <strong className={color(m.card)} key={m.card}>{fmt(m.card)}</strong>)}</div>
@@ -82,7 +83,7 @@ export function SimulationResults({result,line,amount,objective,lead,playCard,bu
     <div className="lead-ranking-head">
       <span>{exact ? metric(samples,true) :
         t("{0} 个有效分布 / 目标 {1}",[samples,amount])}
-        {result?.early ? t(" · 已提前收敛") : !exact && samples<amount ? t(" · 未达到目标，约束接受率较低") : ''}</span>
+        {pending ? t(" · 排名可能变化") : result?.early ? t(" · 已提前收敛") : !exact && samples<amount ? t(" · 未达到目标，约束接受率较低") : ''}</span>
       {result && <small>{result.reused===samples ? t("已复用全部结果") :
         t("复用 {0} 副 · 采样 {1} 秒 / 求解 {2} 秒",[result.reused,(result.samplingMs/1000).toFixed(2),(result.solveMs/1000).toFixed(2)])}</small>}
       <small>{t("种子 {0} · 尝试 {1} 次",[result?.seed ?? line!.seed,result?.attempts ?? line!.attempts])}

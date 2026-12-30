@@ -1,3 +1,4 @@
+import type {DealModel} from './deal-model';
 import { legalCards, next, play, rank, remainingTricks, side, suit, turn, winner } from '../core/cards';
 import { SUITS, type Card, type Constraint, type Position, type SampleResult, type Seat, type Trick } from '../core/types';
 import { twoHandPosition } from '../core/two-hand';
@@ -97,10 +98,11 @@ function* evaluateDecision(
 
 export function* twoHandSteps(
   solver: Solver, source: Position, amount: number, seed: number, constraints: Constraint[],
-  objective: Objective, progress?: (n: number) => void,
+  objective: Objective, progress?: (n: number) => void, model?: DealModel,
+  first?: Pick<TwoHandDecision,'samples'|'exhaustive'|'moves'>,
 ): Steps<TwoHandLineResult> {
   let p = twoHandPosition(source);
-  const initial = twoHandDeals(p, amount, seed, constraints);
+  const initial = twoHandDeals(p, amount, seed, constraints, model);
   const defender = next(p.contract.declarer), declaring = side(p.contract.declarer);
   // A single deal keeps the displayed defense internally consistent. Only its
   // observed cards enter the public position used to value declarer's options.
@@ -114,8 +116,11 @@ export function* twoHandSteps(
     if (side(turn(p)) === declaring) {
       // A new deal set is needed only after a defender played. Two consecutive
       // plays by the declaring side have identical unseen cards and constraints.
-      deals ??= groupDeals(twoHandDeals(p, amount, seed, constraints), defender);
-      const decision = yield* evaluateDecision(p, deals, objective);
+      deals ??= groupDeals(twoHandDeals(p, amount, seed, constraints, model), defender);
+      const reuse = !count && first && first.samples === deals.samples && first.exhaustive === deals.exhaustive;
+      const decision = reuse
+        ? {...first, seat:turn(p), card:first.moves[0].card, expected:first.moves[0].expected, success:first.moves[0].success}
+        : yield* evaluateDecision(p, deals, objective);
       decisions.push(decision);
       card = decision.card;
     } else {

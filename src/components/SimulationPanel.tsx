@@ -1,6 +1,7 @@
-import {useRef, useState} from 'react';
+import {inferenceSettings} from '../engine/deal-model';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowRight, ChevronLeft, Crosshair, GitBranch, SlidersHorizontal, UsersRound} from 'lucide-react';
-import {LABEL, SEATS, SUITS, SYMBOL, type Board, type Position, type Card, type Constraint} from '../core/types';
+import {LABEL, SEATS, SUITS, SYMBOL, type Board, type Position, type Card} from '../core/types';
 import {next, sortCards, turn} from '../core/cards';
 import {twoHandPosition} from '../core/two-hand';
 import {auctionPrior} from '../engine/auction-prior';
@@ -42,8 +43,12 @@ export default function SimulationPanel(props: Props) {
   const {lead, board, position, draft, busy, settings, change, result, line} = props;
   const {count, seed, mode, adaptive, soft} = settings;
   const editor = useRef<HTMLDetailsElement>(null);
+  const [preview, setPreview] = useState<LeadResult | null>(null);
+  useEffect(() => { if (!busy) setPreview(null); }, [busy]);
   const [valid, setValid] = useState(false);
-  const [constraints, setConstraints] = useState<Constraint[]>([]);
+  const config = useMemo(() => inferenceSettings(draft.calls,board.dealer,board.vulnerability,draft),
+    [draft,board.dealer,board.vulnerability]);
+  const {constraints, model} = config;
   const p = lead ? board.position : position;
   const leader = board.position.leader, declarer = p.contract.declarer;
   const first = p.history[0]?.cards[0] ?? p.current[0];
@@ -58,14 +63,15 @@ export default function SimulationPanel(props: Props) {
   if (!lead) {
     try { twoHandPosition(position); } catch(e) { reason=(e as Error).message; }
   }
-  const blocked = busy || !valid || !validCount || !validSeed || !!reason || (!lead && props.error);
+  const blocked = busy || !!config.error || !valid || !validCount || !validSeed || !!reason || (!lead && props.error);
   const args = [p,count,seed,constraints,objective];
-  const extra = {adaptive:mode==='beat' && adaptive,prior:prior && soft ? prior : undefined};
+  const extra = {preview:setPreview,model:prior && soft && model ? {...model,naturalNT:undefined} : model,adaptive:mode==='beat' && adaptive,prior:prior && soft ? prior : undefined};
   const previous = draft.calls.trim().split(/\s+/).filter(Boolean);
   const unavailable = lead && needsHand;
   function start(method:'openingLead'|'sample'|'twoHandLine') {
+    setPreview(null);
     if (editor.current) editor.current.open=false;
-    props.run(method,method==='openingLead' ? [...args,mode,extra] : args);
+    props.run(method,method==='openingLead' ? [...args,mode,extra] : [...args,model]);
   }
   return <section className={`analysis-panel ${lead?'lead-analysis':'two-analysis'}`}>
     <div className="analysis-title">
@@ -136,11 +142,12 @@ export default function SimulationPanel(props: Props) {
       </summary>
       <fieldset className="lead-config" disabled={busy}>
         <LeadConstraints leader={lead?leader:undefined} declarer={declarer} dealer={board.dealer}
-          auction={board.auction} draft={draft} onDraftChange={props.setDraft} vulnerability={board.vulnerability}
+          settings={config} draft={draft} onDraftChange={props.setDraft} vulnerability={board.vulnerability}
           editableSeats={[...SEATS]} auctionLabel={lead?"首攻分析叫牌":"两家牌分析叫牌"}
-          onValidityChange={setValid} onChange={setConstraints}/>
+          onValidityChange={setValid}/>
       </fieldset>
     </details>
+    <p className="caption">{t(draft.strict?"严格筛选":lead?"按定约与叫牌倾向抽样":"按公开首攻与叫牌倾向抽样")}</p>
     {prior && <>
       <label className="inline-choice"><input type="checkbox" disabled={busy} checked={soft}
         onChange={e=>change({soft:e.target.checked})}/>{t("按 1NT 叫牌倾向抽样（试验）")}</label>
@@ -155,7 +162,7 @@ export default function SimulationPanel(props: Props) {
       {!result && !line && <p className="caption">{lead
         ? t("在同一批分布上比较 13 张首攻，不改变原牌局。")
         : t("只使用庄明两手和公开出牌。完整路线会在防守出牌后重新采样。")}</p>}
-      <SimulationResults lead={lead} result={result} line={line} amount={count} objective={objective}
+      <SimulationResults lead={lead} pending={lead && busy && !!preview} result={lead && busy ? preview : result} line={line} amount={count} objective={objective}
         playCard={props.playCard} busy={busy}/>
     </>}
   </section>;

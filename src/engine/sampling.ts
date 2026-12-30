@@ -240,6 +240,7 @@ function dealerConstraints(context: ReturnType<typeof dealContext>, constraints:
 export function sampleDeals(
   p: Position, amount: number, seed: number, constraints: Constraint[],
   progress?: (n: number) => void, minimumKnown = 2, acceptSample?: (position: Position) => boolean,
+  selection?: {weight: (position: Position) => number; random: () => number; width: number},
 ) {
   const context = dealContext(p, constraints, minimumKnown);
   const { pool, unknown, sizes, voids, played, accepts, position } = context;
@@ -253,13 +254,29 @@ export function sampleDeals(
   const limit = Math.max(10000, amount * 1000);
   const samples: Position[] = [];
   let attempts = 0;
+  // Score candidates on a temporary view, copying public history only for
+  // accepted draws. Bounded weighted reservoir, one winner per independent draw.
+  const view = {...p, hands: {...p.hands}};
+  let winner: Card[][] | undefined, sum = 0, candidates = 0, start = 0;
   while (samples.length < amount && attempts < limit) {
     attempts++;
     const dealt = deal();
     if (!accepts(dealt)) continue;
-    const sample = position(dealt);
-    if (acceptSample && !acceptSample(sample)) continue;
-    samples.push(sample);
+    if (selection || acceptSample) {
+      for (let i = 0; i < unknown.length; i++) view.hands[unknown[i]] = dealt[i];
+      if (acceptSample && !acceptSample(view)) continue;
+      if (selection) {
+        const weight = selection.weight(view);
+        sum += weight;
+        if (!winner || selection.random() * sum < weight) winner = dealt;
+        // Do not spend the whole budget on one draw with rare manual filters.
+        if (++candidates < selection.width && attempts - start < 1000) continue;
+      }
+    }
+    samples.push(position(winner ?? dealt));
+    winner = undefined;
+    candidates = sum = 0;
+    start = attempts;
     progress?.(samples.length);
   }
   if (!samples.length) throw Error(noDeals);
